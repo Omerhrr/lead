@@ -1,0 +1,5 @@
+# Add this block to the Caddyfile your server's Caddy already uses, then reload Caddy.
+jidout.rogan.live {
+	encode gzip
+	reverse_proxy jidout:3000
+}

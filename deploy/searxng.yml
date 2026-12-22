@@ -1,0 +1,5 @@
+use_default_settings: true
+server:
+  limiter: false # only the app can reach it; it has no public port
+search:
+  formats: [html, json]

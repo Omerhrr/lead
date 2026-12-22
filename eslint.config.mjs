@@ -44,6 +44,17 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
+  // modular monolith: modules talk through each other's index, and platform depends on nothing above it
+  files: ["src/app/**", "src/modules/**"],
+  rules: {
+    "no-restricted-imports": ["error", { patterns: [{ group: ["@/modules/*/*"], message: "Import the module's index, not its internals." }] }],
+  },
+}, {
+  files: ["src/platform/**"],
+  rules: {
+    "no-restricted-imports": ["error", { patterns: [{ group: ["@/modules/**"], message: "platform must not depend on modules." }] }],
+  },
+}, {
   ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills"]
 }];
 

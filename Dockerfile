@@ -1,39 +1,11 @@
-# Jidout production image (Next.js standalone output on Bun).
-# Build:  docker build -t jidout .
-# Run:    docker run -p 3000:3000 --env-file .env -v jidout-db:/app/db jidout
-
-FROM oven/bun:1 AS deps
+FROM node:22-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g bun@1
 WORKDIR /app
-COPY package.json bun.lock* ./
+COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
-
-FROM oven/bun:1 AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-# DATABASE_URL is only needed at runtime, but Prisma validates it during generate
-ENV DATABASE_URL=file:./db/build.db
 RUN bunx prisma generate && bun run build
-
-FROM oven/bun:1 AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOSTNAME=0.0.0.0
-
-# Standalone output + static assets + public files (see package.json "build")
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
-# Prisma client + CLI + schema for runtime queries and first-run db push
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
-COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
-COPY --from=builder /app/prisma ./prisma
-
-# Persist the SQLite database outside the image
-VOLUME ["/app/db"]
+ENV NODE_ENV=production DATABASE_URL=file:/data/jidout.db DATA_DIR=/data HOSTNAME=0.0.0.0 PORT=3000
 EXPOSE 3000
-
-# Push the schema (creates the SQLite file on first run) then start the server.
-CMD ["sh", "-c", "bunx prisma db push --skip-generate && bun server.js"]
+# applies new tables; refuses rather than dropping data
+CMD ["sh", "-c", "bunx prisma db push --skip-generate && exec node .next/standalone/server.js"]

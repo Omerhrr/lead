@@ -1,0 +1,39 @@
+# Jidout runs behind the Caddy already on the server (it owns ports 80 and 443).
+# Nothing is published on the host: Caddy reaches the app over a shared Docker network.
+name: jidout
+
+services:
+  jidout:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_URL: https://${DOMAIN:-jidout.rogan.live}
+      SEARXNG_URL: http://searxng:8080
+      DATABASE_URL: file:/data/jidout.db
+      DATA_DIR: /data
+    volumes: ["data:/data"]
+    depends_on: [searxng]
+    networks: [default, proxy]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      GRANIAN_HOST: 0.0.0.0
+    volumes: ["./deploy/searxng.yml:/etc/searxng/settings.yml:ro"]
+
+networks:
+  # the network your Caddy container is on
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-booklet_default}
+
+volumes:
+  data:

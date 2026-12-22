@@ -1,8 +1,5 @@
-// Jidout data model.
-// Covers the outreach surface: projects, campaigns, leads, messages, metering.
-// projects, campaigns (brief + lifecycle state machine), leads (pool/approved),
-// messages (touches + inbox conversations), sending domains (DomainPlan/BYOD),
-// billing (prepaid balance, caps, usage) and suppress lists.
+// Jidout data model. Everything is scoped to a workspace, so turning this into a
+// multi-customer SaaS means creating more workspaces and switching billing on.
 
 generator client {
   provider = "prisma-client-js"
@@ -13,355 +10,400 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  viaLinkedin Boolean @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  billing   BillingAccount?
-  projects  Project[]
-  suppress   SuppressEntry[]
-  teamMembers TeamMember[] @relation("TeamOwner")
-  auditEvents AuditEvent[]
-  apiKeys   ApiKey[]
-}
+// ---------- identity ----------
 
-// Workspace seats ("team" in the real product): collaborators invited to the
-// account with a role, optionally holding one of the LinkedIn seats.
-model TeamMember {
-  id       String @id @default(cuid())
-  ownerId  String
-  owner    User   @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  email    String
-  name     String
-  role     String @default("member") // owner | member | viewer
-  status   String @default("invited") // invited | active
-  linkedinSeat Boolean @default(false) // occupies one of the billing account's LinkedIn seats
-  createdAt DateTime @default(now())
-  @@unique([ownerId, email])
-}
-
-model BillingAccount {
-  id                String  @id @default(cuid())
-  userId            String  @unique
-  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  prepaidBalanceUsd Float   @default(30)
-  monthlyCapUsd     Float   @default(500)
-  spentThisMonthUsd Float   @default(0)
-  spentTodayUsd     Float   @default(0)
-  spentTodayDate    String  @default("")
-  dailyBudgetUsd    Float   @default(50)
-  emailPriceUsd     Float   @default(0.04)
-  linkedinSeats     Int     @default(1)
-  linkedinSeatPriceUsd Float @default(29)
-  linkedinSeatBilledMonth String @default("")
-  postpaidEnabled   Boolean @default(false)
-  // pay-per-result pricing: a fixed success fee charged once per warm lead
-  // (positive reply or booked meeting) instead of per-action metering only
-  pricingModel      String  @default("per_action") // per_action | per_result
-  warmLeadFeeUsd    Float   @default(9)
-  transactions      CreditTransaction[]
-  usageDays         UsageDaily[]
-}
-
-model CreditTransaction {
-  id           String   @id @default(cuid())
-  accountId    String
-  account      BillingAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  type         String
-  amountUsd    Float
-  balanceAfter Float
-  description  String
-  campaignId   String? // campaign attribution for per-campaign cost reporting
-  createdAt    DateTime @default(now())
-}
-
-model UsageDaily {
-  id              String  @id @default(cuid())
-  accountId       String
-  account         BillingAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  date            String
-  emailsSent      Int     @default(0)
-  linkedinTouches Int     @default(0)
-  repliesReceived Int     @default(0)
-  hotLeads        Int     @default(0)
-  meetingsBooked  Int     @default(0)
-  spendUsd        Float   @default(0)
-  @@unique([accountId, date])
-}
-
-model Project {
-  id            String   @id @default(cuid())
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  companyDomain String
-  companyName   String
-  senderName    String
-  senderTitle   String   @default("Founder")
-  // calendar booking link the autopilot offers once a lead agrees to a time;
-  // confirmed meetings land on the workspace with an .ics download
-  bookingUrl    String   @default("https://cal.com/jidout-demo/intro")
-  // scheduled report digest ("off" | "weekly", demo-compressed week)
-  reportCadence String   @default("off")
-  lastReportAt  DateTime?
-  reportCount   Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  campaigns     Campaign[]
-  sendingDomains SendingDomain[]
-}
-
-model SendingDomain {
+model Workspace {
   id          String   @id @default(cuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  domain      String
-  source      String   @default("platform") // platform | byod
-  status      String   @default("warming")  // active | warming | pending_dns
-  emailsPerDay Int     @default(10) // warming ramp: starts low, steps up daily
-  warmedDays  Int      @default(0)  // completed warming days (tick-advanced)
-  mailboxes   Int      @default(2)
-  // pre-warmed domain store: rented ready-to-send domains skip the ramp
-  preWarmed   Boolean  @default(false)
-  reputation  Int      @default(0) // 0-100 sender score shown in the store
-  // DNS authentication (SPF/DKIM/DMARC): expected records + per-record checks
-  spfStatus   String   @default("pending") // pending | pass | fail
-  dkimStatus  String   @default("pending")
-  dmarcStatus String   @default("pending")
-  dnsRecords  String?  // JSON { spf:{host,value}, dkim:{host,value}, dmarc:{host,value} }
-  dnsCheckedAt DateTime?
+  name        String
+  companyName String   @default("")
+  website     String   @default("")
+  senderName  String   @default("")
+  senderTitle String   @default("")
+  offer       String   @default("")
+  // printed under every email (required by CAN-SPAM)
+  postalAddress String @default("")
+  bookingUrl  String   @default("")
+  research    String? // JSON: company profile, competitors, ICPs
   createdAt   DateTime @default(now())
 }
 
-model Campaign {
+model User {
+  id          String       @id @default(cuid())
+  email       String       @unique
+  name        String       @default("")
+  createdAt   DateTime     @default(now())
+  memberships Membership[]
+}
+
+model Membership {
   id          String   @id @default(cuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId String
+  role        String   @default("member") // owner | admin | member | viewer
+  createdAt   DateTime @default(now())
+  @@unique([userId, workspaceId])
+}
+
+model Invite {
+  id          String   @id @default(cuid())
+  workspaceId String
+  email       String
+  role        String   @default("member")
+  createdAt   DateTime @default(now())
+  @@unique([workspaceId, email])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  hash      String   @unique
+  expiresAt DateTime
+}
+
+model LoginToken {
+  id        String    @id @default(cuid())
+  email     String
+  hash      String    @unique
+  next      String    @default("/")
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  @@index([email, createdAt])
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  workspaceId String
+  userId      String
   name        String
-  // --- CampaignCreate brief (mirrors their schema) ---
+  prefix      String
+  hash        String    @unique
+  scope       String    @default("read") // read | write
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+model OAuthClient {
+  id           String   @id
+  name         String
+  redirectUris String // JSON array
+  createdAt    DateTime @default(now())
+}
+
+model OAuthCode {
+  id          String    @id @default(cuid())
+  hash        String    @unique
+  clientId    String
+  userId      String
+  workspaceId String
+  redirectUri String
+  challenge   String
+  scope       String
+  expiresAt   DateTime
+  usedAt      DateTime?
+}
+
+model OAuthToken {
+  id          String    @id @default(cuid())
+  hash        String    @unique
+  kind        String // access | refresh
+  family      String // one sign-in; revoked together
+  clientId    String
+  userId      String
+  workspaceId String
+  scope       String
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  @@index([family])
+}
+
+// ---------- mail ----------
+
+model Mailbox {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  displayName String    @default("")
+  secret      String? // encrypted app password; null = taken from the environment
+  dailyLimit  Int       @default(30)
+  rampStart   Int       @default(10)
+  rampStep    Int       @default(2) // added per day until dailyLimit
+  status      String    @default("active") // active | paused
+  pauseReason String?
+  lastUid     Int       @default(0)
+  lastSyncAt  DateTime?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  @@unique([workspaceId, email])
+}
+
+// ---------- campaigns and leads ----------
+
+model Campaign {
+  id               String   @id @default(cuid())
+  workspaceId      String
+  name             String
   offer            String
   customerProblem  String
   targetRole       String
-  targetGeography  String
-  targetCompanySize String
-  positiveCriteria String?
-  negativeCriteria String?
-  exampleClients   String?
-  keywords         String?
-  instructions     String?
-  followupInstructions String?
-  language         String @default("English")
-  // mailbox verification policy: what happens to unverified addresses before
-  // sending (addresses are checked pre-send by the verification engine)
-  verifyPolicy String @default("skip_invalid") // send_all | skip_invalid | skip_invalid_risky
-  // --- followups + schedule ---
-  maxTouches   Int     @default(3)
-  delayDays    Int     @default(3)
-  scheduleDays String  @default("Mon,Tue,Wed,Thu,Fri")
-  workStart    Int     @default(9)
-  workEnd      Int     @default(17)
-  timezone     String  @default("America/New_York")
-  // --- autopilot ---
-  autopilotEnabled     Boolean @default(true)
-  autoReplyEnabled     Boolean @default(true)
-  autoReplyDelayMinutes Int    @default(10)
-  replyCcEmails        String?
-  // --- state machine: draft|pool_ready|approved|sending|paused|completed|archived ---
-  state      String  @default("draft")
-  sendingNow Boolean @default(false)
-  nextAction String  @default("Submit the brief to generate your lead pool")
-  // --- AI copy ("My copy") + nl-to-filters output ---
-  copySubject  String?
-  copyBody     String?
-  copyWarnings String? // JSON array of strings
-  filters      String? // JSON from nl-to-filters
-  // --- A/B split test ---
-  variantTest  Boolean @default(false)
-  autoPromote  Boolean @default(false) // promote the statistically-significant winner automatically
-  // LinkedIn touches as a second outreach channel (requires a seat on the
-  // billing account; the engine falls back to email without one)
-  linkedinEnabled Boolean @default(true)
-  ctaUrl       String?  // tracked CTA link appended to email touches (clicks measured per message)
-  dailyBudgetUsd Float @default(30)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  leads        Lead[]
-  variants     CopyVariant[]
-  meetings     Meeting[]
+  targetGeography  String   @default("")
+  targetCompanySize String  @default("")
+  positiveCriteria String   @default("")
+  negativeCriteria String   @default("")
+  exampleClients   String   @default("")
+  keywords         String   @default("")
+  instructions     String   @default("")
+  followupInstructions String @default("")
+  language         String   @default("English")
+  status           String   @default("draft") // draft | sending | paused | archived
+  pauseReason      String?
+  // background lead search
+  sourcingTarget   Int      @default(0)
+  sourcingQueries  String? // JSON: {todo:[query], urls:[url]}
+  sourcingNote     String?
+  autopilot        Boolean  @default(true) // send grounded replies without asking
+  maxTouches       Int      @default(3)
+  delayDays        Int      @default(3)
+  scheduleDays     String   @default("Mon,Tue,Wed,Thu,Fri")
+  workStart        Int      @default(9)
+  workEnd          Int      @default(17)
+  timezone         String   @default("Africa/Lagos")
+  dailyLimit       Int      @default(20)
+  linkedinTasks    Boolean  @default(false)
+  autoOptimize     Boolean  @default(true)
+  optimizedOn      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  leads            Lead[]
+  variants         Variant[]
+  siteChecks       SiteCheck[]
 }
 
-model CopyVariant {
+model Variant {
   id         String   @id @default(cuid())
   campaignId String
   campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  label      String // "A" | "B"
-  subject    String
-  body       String
-  createdAt  DateTime @default(now())
-  @@index([campaignId])
+  label      String
+  angle      String // what this arm tries, given to the writer
+  active     Boolean  @default(true)
 }
 
 model Lead {
-  id         String   @id @default(cuid())
-  campaignId String
-  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  // person + company (from the simulated B2B database)
-  name        String
-  title       String
-  company     String
-  companyDomain String
-  industry    String
-  companySize String
-  country     String
-  city        String?
-  email       String
-  linkedinUrl String?
-  score       Int
-  reasons     String? // AI hook facts, comma-joined
-  status      String  @default("pool") // pool|approved|rejected|suppressed
-  // conversation state
-  convStatus  String? // active|replied|interested|booked|closed|unsubscribed
-  isHot       Boolean @default(false)
-  sentiment   String?
-  notes       String?
-  // engine scheduling (compressed sim time)
-  touchCount  Int      @default(0)
-  nextTouchAt DateTime?
-  replyDueAt  DateTime?
-  agentDueAt  DateTime? // autopilot action deadline
-  agentStage  String?   // propose_meeting | negotiate | answer | done
-  replyChannel String? // email|linkedin for the pending reply
-  meetingAt   DateTime?
-  variantId   String? // A/B split test assignment
-  unsubToken  String?  @unique // one-click unsubscribe token (mailed in List-Unsubscribe)
-  // pre-send mailbox verification + provenance (explorer pool or CSV upload)
-  source       String   @default("explorer") // explorer | csv
-  verifyStatus String   @default("unknown") // unknown | valid | risky | invalid
-  verifyReason String?  // disposable | role_account | catch_all | no_mx | syntax | low_activity
-  verifiedAt   DateTime?
-  successFeeCharged Boolean @default(false) // per-result pricing charged once per warm lead
-  createdAt   DateTime @default(now())
-  messages    Message[]
-  meetings    Meeting[]
-  @@index([campaignId, status])
+  id           String    @id @default(cuid())
+  workspaceId  String
+  campaignId   String
+  campaign     Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  email        String
+  name         String    @default("")
+  title        String    @default("")
+  company      String    @default("")
+  domain       String    @default("")
+  phone        String    @default("")
+  linkedinUrl  String    @default("")
+  country      String    @default("")
+  source       String // web | csv | manual
+  sourceUrl    String    @default("")
+  facts        String    @default("") // what we know about them, from real pages
+  score        Int       @default(0)
+  verifyStatus String    @default("unknown") // valid | risky | invalid
+  verifyReason String    @default("")
+  status       String    @default("new") // new | approved | rejected | suppressed
+  stage        String? // contacted | replied | interested | booked | closed | unsubscribed | bounced
+  isHot        Boolean   @default(false)
+  touchCount   Int       @default(0)
+  nextTouchAt  DateTime?
+  replyDueAt   DateTime? // autopilot should answer after this
+  variantId    String?
+  mailboxId    String?
+  unsubToken   String    @unique
+  draftSubject String    @default("")
+  draftBody    String    @default("")
+  lastError    String?
+  createdAt    DateTime  @default(now())
+  messages     Message[]
+  @@unique([campaignId, email])
+  @@index([workspaceId, stage])
+  @@index([nextTouchAt])
 }
 
 model Message {
-  id         String   @id @default(cuid())
-  campaignId String
-  leadId     String
-  lead       Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  direction  String // out | in
-  channel    String @default("email") // email | linkedin
-  kind       String // touch | reply | autopilot | manual | system
-  touchIndex Int    @default(0)
-  subject    String?
-  body       String
-  status     String @default("sent") // sent | opened | bounced
-  opens      Int      @default(0) // open-tracking pixel hits (simulated in demo mode)
-  openedAt   DateTime?
-  clicks     Int      @default(0) // tracked CTA link hits (pixel demo mode + real click route/webhook)
-  clickedAt  DateTime?
-  // A/B + real delivery provenance
-  variantId      String? // which copy variant produced this touch
-  deliveryStatus String @default("simulated") // pending | simulated | delivered | failed
-  provider       String? // resend | smtp (null = simulated)
-  providerMessageId String? // provider-side id (Resend email_id) for webhook mapping
-  clickEvents ClickEvent[]
-  createdAt  DateTime @default(now())
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  direction String // out | in
+  kind      String // touch | reply | autopilot | manual
+  status    String // sent | failed | received
+  subject   String   @default("")
+  body      String
+  messageId String?
+  mailboxId String?
+  intent    String?
+  createdAt DateTime @default(now())
   @@index([leadId])
-}
-
-// One row per tracked-link hit (real click route, Resend webhook, or demo
-// simulation). Enables the per-link CTR breakdown on the campaign page.
-model ClickEvent {
-  id         String   @id @default(cuid())
-  messageId  String
-  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  campaignId String
-  url        String
-  createdAt  DateTime @default(now())
-  @@index([campaignId, url])
   @@index([messageId])
+  @@index([mailboxId, createdAt])
 }
 
-// A proposed/confirmed meeting from the autopilot negotiation or a manual
-// inbox reply; downloadable as .ics for the calendar.
-model Meeting {
+// one row per email sent, kept when leads are deleted so daily limits stay true
+model SendLog {
+  id         String   @id @default(cuid())
+  mailboxId  String
+  campaignId String
+  kind       String // touch | reply | autopilot | manual
+  createdAt  DateTime @default(now())
+  @@index([mailboxId, createdAt])
+  @@index([campaignId, createdAt])
+}
+
+// every website the lead finder looked at, so none is read twice and nothing is hidden
+model SiteCheck {
   id         String   @id @default(cuid())
   campaignId String
   campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  leadId     String
-  lead       Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  startsAt   DateTime
-  status     String   @default("proposed") // proposed | confirmed | cancelled
-  bookingUrl String
-  source     String   @default("autopilot") // autopilot | manual
+  domain     String
+  url        String
+  outcome    String // added | no_email | not_fit | unreachable | known
+  note       String   @default("")
+  via        String   @default("search") // search | list | map | yours
   createdAt  DateTime @default(now())
-  @@index([campaignId])
+  @@unique([campaignId, domain])
 }
 
-// Public API keys for the read-only v1 endpoints (Bearer auth, sha256-hashed).
-model ApiKey {
-  id        String    @id @default(cuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name      String
-  prefix    String    // jd_live_<first 8> shown in the UI
-  hash      String    @unique // sha256 of the full key; the raw key is shown once
-  lastUsedAt DateTime?
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+// things only a person can do
+model Task {
+  id          String   @id @default(cuid())
+  workspaceId String
+  leadId      String
+  type        String // linkedin | reply_review
+  title       String
+  body        String
+  status      String   @default("open") // open | done | dismissed
+  createdAt   DateTime @default(now())
+  @@index([workspaceId, status])
 }
 
-model SuppressEntry {
-  id       String   @id @default(cuid())
-  userId   String
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type     String // person | company | domain
-  value    String
-  reason   String? // hard bounce | spam complaint | unsubscribe | manual
-  createdAt DateTime @default(now())
-  @@unique([userId, type, value])
+model Meeting {
+  id          String   @id @default(cuid())
+  workspaceId String
+  leadId      String
+  startsAt    DateTime
+  status      String   @default("confirmed") // confirmed | cancelled
+  source      String   @default("manual") // manual | cal
+  externalId  String?  @unique
+  createdAt   DateTime @default(now())
 }
 
-// Per-member audit trail: who did what across the workspace (team actions,
-// campaign lifecycle, billing changes). The Team view renders the log.
-model AuditEvent {
+model Suppression {
+  id          String   @id @default(cuid())
+  workspaceId String
+  type        String // email | domain
+  value       String
+  reason      String   @default("manual")
+  createdAt   DateTime @default(now())
+  @@unique([workspaceId, type, value])
+}
+
+// ---------- knowledge ----------
+
+model ReplyFact {
+  id          String   @id @default(cuid())
+  workspaceId String
+  question    String
+  answer      String
+  createdAt   DateTime @default(now())
+}
+
+// a website or text the assistant has read, so it can answer questions about that business
+model KnowledgeSource {
+  id          String           @id @default(cuid())
+  workspaceId String
+  // null: used by every campaign. Set: only that campaign, which then uses nothing else
+  campaignId  String?
+  kind        String // website | text
+  title       String
+  url         String           @default("")
+  status      String           @default("learning") // learning | ready | failed
+  note        String           @default("")
+  overview    String           @default("") // the facts worth always knowing
+  learnedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  chunks      KnowledgeChunk[]
+}
+
+model KnowledgeChunk {
+  id       String          @id @default(cuid())
+  sourceId String
+  source   KnowledgeSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  url      String          @default("")
+  text     String
+  @@index([sourceId])
+}
+
+model FileAsset {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String   @default("")
+  text        String   @default("") // readable content the autopilot may use
+  token       String   @unique // public download link
+  size        Int
+  mime        String
+  createdAt   DateTime @default(now())
+}
+
+// ---------- integrations ----------
+
+model Webhook {
+  id          String   @id @default(cuid())
+  workspaceId String
+  url         String
+  events      String // comma list or *
+  secret      String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model WebhookDelivery {
   id        String   @id @default(cuid())
-  userId    String   // the workspace owner this event belongs to
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  actorEmail String
-  actorName  String
-  action    String   // team.invited | team.accepted | team.role_changed | team.seat_assigned | team.seat_freed | team.removed | campaign.created | campaign.updated | billing.seats_changed
-  target    String?  // what the action hit (member email, campaign name, ...)
-  detail    String?  // free-form context (e.g. "role member -> viewer")
+  webhookId String
+  event     String
+  payload   String
+  status    String   @default("pending") // pending | ok | failed
+  attempts  Int      @default(0)
+  nextAt    DateTime @default(now())
+  response  String?
   createdAt DateTime @default(now())
-  @@index([userId, createdAt])
+  @@index([status, nextAt])
 }
 
-// Simulated B2B database ("105M companies" in the real product)
-model DbCompany {
-  id       String @id @default(cuid())
-  name     String
-  domain   String @unique
-  industry String
-  size     String
-  country  String
-  city     String
-  people   DbPerson[]
+model AuditEvent {
+  id          String   @id @default(cuid())
+  workspaceId String
+  actor       String
+  action      String
+  detail      String   @default("")
+  createdAt   DateTime @default(now())
+  @@index([workspaceId, createdAt])
 }
 
-model DbPerson {
-  id        String @id @default(cuid())
-  companyId String
-  company   DbCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  title     String
-  seniority Int // 3 = founder/c-level, 2 = director/vp, 1 = manager/head
-  email     String @unique
-  linkedin  String?
-  hook      String
+// what was used; a SaaS plan would price these rows
+model UsageEvent {
+  id          String   @id @default(cuid())
+  workspaceId String
+  kind        String // email | llm_tokens | search | page
+  quantity    Int
+  createdAt   DateTime @default(now())
+  @@index([workspaceId, createdAt])
+}
+
+model Chat {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  messages    String // JSON, OpenAI message format
+  updatedAt   DateTime @updatedAt
+  @@unique([workspaceId, userId])
 }
