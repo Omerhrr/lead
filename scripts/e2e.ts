@@ -96,6 +96,9 @@ function fakeModel(body: any) {
     if (/search the web/i.test(user)) return call("web_search", { query: "x" })
     return /block/i.test(user) ? call("add_suppressions", { values: ["blocked.example"] }) : /reply/i.test(user) ? call("send_reply", { leadId: user.split(" ").at(-1), body: "Hello from the assistant" }) : call("list_campaigns", {})
   }
+  // real models often send lists where a line of text is expected
+  if (system.includes("Describe this company")) return j({ summary: "A spa.", offer: ["Massage", "Facials"], proofPoints: "Open all week", competitorQuery: ["spas", "Abuja"] })
+  if (system.includes("competitors (up to 5")) return j({ competitors: [], icps: [{ name: "Hotels", targetRole: ["Manager", "Owner"], geography: ["Nigeria"], companySize: 20, problem: "Guests ask for spas", keywords: ["hotels", "resorts"], signals: ["no spa", "many rooms"] }] })
   if (system.includes("single words likely to appear")) return j({ terms: ["price", "pricing", "fee"] })
   if (system.includes("List the facts a customer might ask")) return j({ facts: [user.includes("Zed Spa") ? "Zed Spa is a spa in Abuja." : "It is a business."] })
   if (system.includes("Answer a customer's question")) return j({ answer: user.includes("7,500") ? "A massage is 7,500 naira." : "I do not know.", confident: user.includes("7,500") })
@@ -405,6 +408,15 @@ async function main() {
     check("an uploaded PDF is readable", (await ok("list_knowledge")).files.some((f: any) => f.name === "menu.pdf" && f.readable))
     await ok("remove_knowledge_source", { sourceId: zed.id })
     check("forgetting removes its passages", (await db.knowledgeChunk.count({ where: { sourceId: zed.id } })) === 0)
+
+    // ---------- research ----------
+    const study = await ok("research_company", { website: "http://127.0.0.20:3919/" })
+    const icp = study.icps[0]
+    check("lists from the model become text", icp.keywords === "hotels, resorts" && icp.signals === "no spa, many rooms" && icp.companySize === "20" && study.company.offer === "Massage, Facials", JSON.stringify(icp))
+    await db.workspace.updateMany({ data: { research: JSON.stringify({ ...study, icps: [{ ...icp, keywords: ["hotels"], signals: ["no spa"] }] }) } })
+    const repaired = (await ok("get_company")).research.icps[0]
+    check("research saved before the fix is repaired", repaired.keywords === "hotels" && repaired.signals === "no spa")
+    await ok("create_campaign", { name: repaired.name, targetRole: repaired.targetRole, offer: study.company.offer, customerProblem: repaired.problem, targetGeography: repaired.geography, targetCompanySize: repaired.companySize, keywords: repaired.keywords, positiveCriteria: repaired.signals })
 
     // ---------- MCP with the official client, including OAuth ----------
     const unauth = await fetch(`${APP}/mcp`, { method: "POST", body: "{}" })

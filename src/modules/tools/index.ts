@@ -71,7 +71,7 @@ export const TOOLS: Tool[] = [
     description: "Our company, sender details and saved research (competitors, ideal customer profiles).",
     run: async (a) => {
       const { research: r, ...ws } = await db.workspace.findUniqueOrThrow({ where: { id: a.workspaceId } })
-      return { ...ws, research: r ? JSON.parse(r) : null }
+      return { ...ws, research: r ? research.tidyResearch(JSON.parse(r)) : null }
     } }),
   tool({ name: "update_company", confirm: true, title: "Update company profile", write: true, admin: true,
     input: z.object({ name: opt, companyName: opt, website: opt, senderName: opt, senderTitle: opt, offer: opt, postalAddress: opt,

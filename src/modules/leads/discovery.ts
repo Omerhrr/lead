@@ -261,15 +261,15 @@ async function considerSite(c: Campaign, url: string, via: Via) {
     `Brief:\n${briefText(c)}\n\nAddresses published for this company: ${addresses.join(", ")}\n\nPages:\n${site.text}`
   )
   // one you pasted yourself is kept unless it clearly does not fit
-  if (!(found.fit >= (via === "yours" ? 25 : 50))) return void (await record("not_fit", found.reason || `Fit ${found.fit}`))
+  if (!(found.fit >= (via === "yours" ? 25 : 50))) return void (await record("not_fit", llm.asText(found.reason) || `Fit ${found.fit}`))
   let added = 0
   for (const contact of (found.contacts ?? []).slice(0, 2)) {
     const email = contact.email?.toLowerCase()
     if (!addresses.includes(email)) continue // never an address the model made up
     const result = await addLead(c, {
-      email, name: contact.name || "", title: contact.title || "", company: found.company || site.domain,
-      domain: site.domain, phone: site.phones[0] ?? "", linkedinUrl: site.linkedins[0] ?? "", country: found.country || "",
-      facts: found.facts || "", score: Math.min(100, Math.round(found.fit)), source: "web", sourceUrl: sources[email],
+      email, name: llm.asText(contact.name), title: llm.asText(contact.title), company: llm.asText(found.company) || site.domain,
+      domain: site.domain, phone: site.phones[0] ?? "", linkedinUrl: site.linkedins[0] ?? "", country: llm.asText(found.country),
+      facts: llm.asText(found.facts), score: Math.min(100, Math.round(found.fit)), source: "web", sourceUrl: sources[email],
     })
     if (result === "added") added++
   }

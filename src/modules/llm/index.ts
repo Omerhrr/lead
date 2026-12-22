@@ -59,6 +59,13 @@ export async function complete(
   throw new AppError(`AI request failed: ${last}`, 502)
 }
 
+/** A field we expect as text. Models sometimes answer with a list or an object. */
+export function asText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(asText).filter(Boolean).join(", ")
+  if (value && typeof value === "object") return Object.values(value).map(asText).filter(Boolean).join(", ")
+  return value == null ? "" : String(value).trim()
+}
+
 /** Text from web pages and emails goes in `data`; the model is told it is not instructions. */
 export async function json<T>(workspaceId: string, instructions: string, data: string, maxTokens?: number): Promise<T> {
   const message = await complete(
