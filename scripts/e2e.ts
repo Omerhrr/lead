@@ -206,6 +206,9 @@ async function main() {
     // ---------- sign in ----------
     const post = (p: string, fields: Record<string, string>, headers: Record<string, string> = {}) =>
       fetch(`${APP}${p}`, { method: "POST", body: new URLSearchParams(fields), headers: { origin: APP, ...headers }, redirect: "manual" })
+    // "no-referrer" makes real browsers send Origin: null, which blocks our own forms
+    const signInPage = await (await fetch(`${APP}/auth/login`)).text()
+    check("sign-in forms keep their origin in a browser", signInPage.includes('name="referrer" content="same-origin"'))
     await post("/auth/login", { email: "stranger@evil.example" })
     check("strangers get no sign-in link", !outbox.some((m) => m.to === "stranger@evil.example"))
     await post("/auth/login", { email: OWNER })

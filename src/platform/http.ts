@@ -20,7 +20,7 @@ export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, 
 /** Small server-rendered pages (sign-in, consent, unsubscribe). */
 export function htmlPage(title: string, body: string, status = 200, wide = false) {
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(title)}</title>
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escapeHtml(title)}</title>
 <style>
 :root{--bg:#f3f5f9;--card:#fff;--ink:#14213d;--soft:#5a6478;--line:#c9cfdc;--blue:#2a47d9;--on:#fff}
 @media(prefers-color-scheme:dark){:root{--bg:#111827;--card:#192235;--ink:#e8ebf3;--soft:#a0a9bd;--line:#3b4866;--blue:#6f86ff;--on:#0d1426}}
