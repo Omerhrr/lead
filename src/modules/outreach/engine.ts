@@ -98,8 +98,9 @@ export async function answerDue(leadId: string) {
   const lead = await db.lead.findUniqueOrThrow({ where: { id: leadId }, include: { campaign: true, messages: { orderBy: { createdAt: "asc" } } } })
   if (lead.status !== "approved") return
   const ws = await db.workspace.findUniqueOrThrow({ where: { id: lead.workspaceId } })
-  const review = async (title: string, body: string) => {
-    await db.task.create({ data: { workspaceId: ws.id, leadId, type: "reply_review", title, body } })
+  const theirLast = lead.messages.filter((m) => m.direction === "in").at(-1)?.body.slice(0, 2000) ?? ""
+  const review = async (title: string, body: string, draft = "") => {
+    await db.task.create({ data: { workspaceId: ws.id, leadId, type: "reply_review", title, body, draft } })
     await emit(ws.id, "task.created", { leadId, type: "reply_review" })
   }
   try {
@@ -119,11 +120,11 @@ export async function answerDue(leadId: string) {
       return !known.includes(link) && link !== ws.bookingUrl
     })
     if (!lead.campaign.autopilot || lead.campaign.status !== "sending" || r.confident !== true || inCount >= 4 || strange) {
-      return review(`Review the suggested reply to ${lead.name || lead.email}`, body)
+      return review(`Review the suggested reply to ${lead.name || lead.email}`, theirLast, body)
     }
     await deliver(ws, lead, await mailboxFor(ws.id, lead.mailboxId), { kind: "autopilot", subject: lead.messages.at(-1)?.subject || "our conversation", body })
   } catch (e) {
-    await review(`Reply to ${lead.name || lead.email} yourself`, `The autopilot could not answer: ${e instanceof Error ? e.message : "error"}`)
+    await review(`Reply to ${lead.name || lead.email} yourself`, `${theirLast}\n\nThe autopilot could not answer: ${e instanceof Error ? e.message : "error"}`)
   }
 }
 

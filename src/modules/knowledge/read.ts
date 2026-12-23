@@ -1,6 +1,11 @@
 // Turning websites and documents into plain text.
+import { execFile } from "child_process"
+import { mkdtemp, readdir, rm, writeFile } from "fs/promises"
+import { tmpdir } from "os"
+import path from "path"
+import { promisify } from "util"
 import { safeFetch } from "@/platform/safe-fetch"
-import { extract } from "@/modules/research"
+import { extract, render } from "@/modules/research"
 
 export interface Doc { url: string; text: string }
 
@@ -11,12 +16,33 @@ const NOISE = /\/(cart|checkout|login|signin|sign-up|register|account|wp-admin|w
 // read these first if a site is bigger than the limit
 const KEY = /pric|plan|fee|cost|service|product|about|faq|question|contact|feature|solution|polic|term|shipping|return|refund|hour|location|team|how/i
 
+const run = promisify(execFile)
+const OCR_PAGES = 30
+
+/** A scanned PDF is pictures of text: turn each page into an image and read it. */
+async function ocr(data: Buffer) {
+  const dir = await mkdtemp(path.join(tmpdir(), "ocr-"))
+  try {
+    await writeFile(path.join(dir, "in.pdf"), data)
+    await run("pdftoppm", ["-r", "150", "-gray", "-png", "-f", "1", "-l", String(OCR_PAGES), path.join(dir, "in.pdf"), path.join(dir, "page")], { timeout: 120_000 })
+    let out = ""
+    for (const f of (await readdir(dir)).filter((f) => f.endsWith(".png")).sort()) {
+      const { stdout } = await run("tesseract", [path.join(dir, f), "stdout"], { timeout: 60_000, maxBuffer: 5_000_000 })
+      out += `${stdout}\n`
+    }
+    return out
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 export async function documentText(name: string, mime: string, data: Buffer): Promise<string> {
   try {
     if (/pdf/i.test(mime) || /\.pdf$/i.test(name)) {
       const { extractText, getDocumentProxy } = await import("unpdf")
       const { text } = await extractText(await getDocumentProxy(new Uint8Array(data)), { mergePages: true })
-      return text
+      if (text.trim().length >= 50) return text
+      return (await ocr(data).catch((e) => { console.error("[ocr]", e.message); return "" })) || text
     }
     if (/wordprocessingml/i.test(mime) || /\.docx$/i.test(name)) {
       const mammoth = await import("mammoth")
@@ -97,7 +123,11 @@ export async function crawl(start: string, onProgress: (n: number) => unknown = 
       if (!r || bare(new URL(r.url).host) !== bare(home.host)) continue // redirected elsewhere
       if (/pdf/i.test(r.type)) docs.push({ url: r.url, text: await documentText("page.pdf", r.type, r.bytes) })
       else if (/html/i.test(r.type)) {
-        const page = extract(r.text, r.url)
+        let page = extract(r.text, r.url)
+        if (page.text.length < 250 && /<script/i.test(r.text)) {
+          const html = await render(r.url)
+          if (html) page = extract(html, r.url)
+        }
         docs.push({ url: r.url, text: page.text })
         page.links.forEach(add)
       }

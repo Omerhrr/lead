@@ -37,6 +37,8 @@ export interface Outgoing {
   inReplyTo?: string
   references?: string[]
   unsubscribeUrl?: string
+  /** a calendar invitation */
+  ics?: string
 }
 
 export async function send(mailbox: Mailbox, mail: Outgoing): Promise<{ messageId: string }> {
@@ -47,6 +49,7 @@ export async function send(mailbox: Mailbox, mail: Outgoing): Promise<{ messageI
     subject: mail.subject,
     text: mail.text,
     messageId,
+    ...(mail.ics ? { icalEvent: { method: "REQUEST", content: mail.ics } } : {}),
     ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo, references: mail.references ?? mail.inReplyTo } : {}),
     ...(mail.unsubscribeUrl
       ? { headers: { "List-Unsubscribe": `<${mail.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }
@@ -74,10 +77,10 @@ export async function remainingToday(m: Mailbox) {
 export async function list(workspaceId: string) {
   const boxes = await db.mailbox.findMany({ where: { workspaceId }, orderBy: { createdAt: "asc" } })
   return Promise.all(
-    boxes.map(async ({ secret, lastUid: _uid, ...m }) => ({
+    boxes.map(async ({ secret, lastUid: _uid, junkUid: _junk, ...m }) => ({
       ...m,
       fromEnvironment: !secret,
-      remainingToday: await remainingToday({ ...m, secret, lastUid: 0 }),
+      remainingToday: await remainingToday({ ...m, secret, lastUid: 0, junkUid: 0 }),
     }))
   )
 }
@@ -134,9 +137,25 @@ export async function parse(source: Buffer | string): Promise<Incoming> {
   return { from, subject: p.subject ?? "", text: p.text ?? "", messageId: p.messageId ?? "", references: refs, autoSubmitted: auto, bounced }
 }
 
+/** Handle what arrived in one folder since the last look. Returns the new position. */
+async function readFolder(client: ImapFlow, path: string, last: number, first: boolean, handle: (m: Incoming) => Promise<void>, save: (uid: number) => Promise<unknown>) {
+  const box = await client.mailboxOpen(path, { readOnly: true })
+  const end = box.uidNext - 1
+  if (first) return void (await save(end))
+  if (end <= last) return
+  const found: Array<{ uid: number; source: Buffer }> = []
+  for await (const msg of client.fetch(`${last + 1}:${Math.min(end, last + 100)}`, { source: true }, { uid: true })) {
+    if (msg.source && msg.uid > last) found.push({ uid: msg.uid, source: msg.source })
+  }
+  for (const m of found) {
+    await handle(await parse(m.source))
+    await save(m.uid)
+  }
+}
+
 /**
- * Read new inbox mail. Read-only: nothing is marked, moved or deleted.
- * The first sync only notes where the inbox ends, so old mail is never processed.
+ * Read new mail in the inbox and the spam folder. Read-only: nothing is marked, moved or deleted.
+ * The first look at a folder only notes where it ends, so old mail is never processed.
  */
 export async function sync(mailbox: Mailbox, handle: (m: Incoming) => Promise<void>) {
   const { imapHost: host, imapPort: port, insecure } = config.gmail
@@ -145,29 +164,18 @@ export async function sync(mailbox: Mailbox, handle: (m: Incoming) => Promise<vo
     ...(insecure ? { doSTARTTLS: false } : {}), socketTimeout: 30_000, connectionTimeout: 10_000,
   })
   client.on("error", () => {})
+  const set = (data: object) => db.mailbox.update({ where: { id: mailbox.id }, data })
   try {
     await client.connect()
-    const box = await client.mailboxOpen("INBOX", { readOnly: true })
-    const end = box.uidNext - 1
-    if (mailbox.lastSyncAt === null) {
-      await db.mailbox.update({ where: { id: mailbox.id }, data: { lastUid: end, lastSyncAt: new Date(), lastError: null } })
-      return
+    await readFolder(client, "INBOX", mailbox.lastUid, mailbox.lastSyncAt === null, handle, (lastUid) => set({ lastUid }))
+    await set({ lastSyncAt: new Date(), lastError: null })
+    const junk = (await client.list()).find((f) => f.specialUse === "\\Junk")
+    if (junk) {
+      await readFolder(client, junk.path, mailbox.junkUid, mailbox.junkSyncedAt === null, handle, (junkUid) => set({ junkUid }))
+      await set({ junkSyncedAt: new Date() })
     }
-    let last = mailbox.lastUid
-    if (end > last) {
-      const found: Array<{ uid: number; source: Buffer }> = []
-      for await (const msg of client.fetch(`${last + 1}:${Math.min(end, last + 100)}`, { source: true }, { uid: true })) {
-        if (msg.source && msg.uid > last) found.push({ uid: msg.uid, source: msg.source })
-      }
-      for (const m of found) {
-        await handle(await parse(m.source))
-        await db.mailbox.update({ where: { id: mailbox.id }, data: { lastUid: m.uid } })
-        last = m.uid
-      }
-    }
-    await db.mailbox.update({ where: { id: mailbox.id }, data: { lastSyncAt: new Date(), lastError: null } })
   } catch (e) {
-    await db.mailbox.update({ where: { id: mailbox.id }, data: { lastError: (e instanceof Error ? e.message : "sync failed").slice(0, 200) } })
+    await set({ lastError: (e instanceof Error ? e.message : "sync failed").slice(0, 200) })
   } finally {
     await client.logout().catch(() => client.close())
   }

@@ -1,5 +1,5 @@
 FROM node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g bun@1
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates tesseract-ocr tesseract-ocr-eng poppler-utils && rm -rf /var/lib/apt/lists/* && npm install -g bun@1
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile

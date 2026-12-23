@@ -14,7 +14,7 @@ export function Settings({ admin }: { admin: boolean }) {
       <PageHead title="Settings" sub={status && `AI: ${status.ai ?? "not set up"}. Web search: ${status.search ?? "not set up"}.`} />
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ id: "sender", label: "Sender" }, { id: "mail", label: "Mailboxes" },
         ...(admin ? [{ id: "connect" as const, label: "Connections" }, { id: "team" as const, label: "Team" }] : []), { id: "activity", label: "Activity" }]} />
-      {tab === "sender" && <Sender />}
+      {tab === "sender" && <><Sender /><Alerts />{admin && <Calendar />}</>}
       {tab === "mail" && <Mail admin={admin} />}
       {tab === "connect" && <Connections url={status?.publicUrl ?? ""} />}
       {tab === "team" && <Team />}
@@ -30,6 +30,30 @@ function Sender() {
       {data && <Form fields={[{ name: "companyName", label: "Company name" }, { name: "website", label: "Website" }, { name: "senderName", label: "Your name" }, { name: "senderTitle", label: "Your title" },
         { name: "bookingUrl", label: "Booking link", placeholder: "https://cal.com/you", wide: true }, { name: "postalAddress", label: "Postal address", wide: true, hint: "Printed under every email, as anti-spam law requires." }, { name: "offer", label: "What the company offers", type: "area" }]}
         initial={data} submit="Save changes" onSubmit={(v) => call("update_company", v)} />}
+    </Panel>
+  )
+}
+
+function Alerts() {
+  const { data } = useTool("get_company")
+  return (
+    <Panel title="Alerts to you" note="An email when someone is interested, a reply is waiting, a meeting is booked or something stops working.">
+      {data && <Form fields={[{ name: "alertEmail", label: "Send alerts to", type: "email", placeholder: "Blank: your sign-in address", wide: true },
+        { name: "alerts", label: "Alert me as things happen", type: "check" }, { name: "weeklyReport", label: "Email me a report every Monday", type: "check" }]}
+        initial={data} submit="Save alerts" onSubmit={(v) => call("update_company", { alertEmail: v.alertEmail ?? "", alerts: v.alerts, weeklyReport: v.weeklyReport })} />}
+    </Panel>
+  )
+}
+
+function Calendar() {
+  const { data } = useTool("get_company")
+  const { act } = useAction()
+  return (
+    <Panel title="Your calendar" note="Meetings with people you emailed are marked as booked, whether they were made with Cal.com, Calendly, Google appointment pages or by hand. Checked every 10 minutes."
+      actions={data && <Badge tone={data.calendarConnected ? "green" : "neutral"}>{data.calendarConnected ? "Connected" : "Not connected"}</Badge>}>
+      <Form clear done="Calendar saved" fields={[{ name: "address", label: "Private iCal address", type: "password", required: true, wide: true, hint: "Google Calendar: Settings, your calendar, Integrate calendar, Secret address in iCal format. Outlook: Settings, Calendar, Shared calendars, Publish, ICS link." }]}
+        submit="Connect calendar" onSubmit={(v) => call("connect_calendar", v)} />
+      {data?.calendarConnected && <Btn small kind="quiet" onClick={() => act(() => call("connect_calendar", { address: "" }), "Disconnected")}>Disconnect</Btn>}
     </Panel>
   )
 }

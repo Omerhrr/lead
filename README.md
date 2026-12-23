@@ -27,6 +27,13 @@ list of actions: screens, REST, MCP and the assistant all go through it, so add 
 `test` runs the built app against local stand-ins for Gmail, DeepSeek, search and company websites.
 
 ## Behaviour worth knowing
+- You get an email when someone is interested, a reply is waiting, a meeting is booked or something
+  breaks, and a report on Mondays. Waiting replies are sent from Tasks with one click.
+- Replies are read from the inbox and the spam folder.
+- Meetings are noticed from Cal.com bookings or any calendar's private iCal address.
+- An AI app you sign in to over MCP with write access has every action, including mailboxes, team,
+  API keys and webhooks. It also reads mail written by strangers, so approve its actions with care.
+  API keys and the in-app assistant do not get the account actions.
 - Only approved leads are emailed. Only addresses published on a site, imported or typed are used.
 - The email check covers syntax, throwaway and shared inboxes and whether the domain takes mail.
   It cannot prove one mailbox exists; bounces are suppressed and too many pause the mailbox.

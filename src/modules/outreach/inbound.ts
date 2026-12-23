@@ -67,6 +67,7 @@ export async function handleIncoming(workspaceId: string, m: mail.Incoming, mail
     await emit(workspaceId, "lead.interested", { leadId: lead.id, email: lead.email, company: lead.company })
   } else if (intent === "other") {
     await db.task.create({ data: { workspaceId, leadId: lead.id, type: "reply_review", title: `Read the reply from ${lead.name || lead.email}`, body: text.slice(0, 2000) } })
+    await emit(workspaceId, "task.created", { leadId: lead.id, type: "reply_review" })
   }
 }
 

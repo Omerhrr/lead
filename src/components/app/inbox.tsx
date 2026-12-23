@@ -1,8 +1,8 @@
 "use client"
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, Send } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-import { Badge, Btn, Empty, LeadState, Loading, PageHead, Panel, Tabs, call, useAction, useTool, when } from "./kit"
+import { Badge, Btn, Empty, LeadState, Loading, PageHead, Panel, Tabs, call, control, useAction, useTool, when } from "./kit"
 import { LeadDrawer } from "./lead"
 
 export function Inbox() {
@@ -46,16 +46,28 @@ export function Tasks() {
       {data?.length === 0 && <Panel flush><Empty title="Nothing waiting for you">LinkedIn notes to send and replies the autopilot would not answer land here.</Empty></Panel>}
       {data?.map((t) => (
         <Panel key={t.id} title={t.title} actions={<Badge tone={t.type === "linkedin" ? "blue" : "amber"}>{t.type === "linkedin" ? "LinkedIn" : "Reply to check"}</Badge>}>
-          <p className="max-w-prose text-sm whitespace-pre-wrap">{t.body}</p>
+          {t.body && <p className={t.type === "reply_review" ? "max-w-prose rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap" : "max-w-prose text-sm whitespace-pre-wrap"}>{t.body}</p>}
+          {t.type === "reply_review" && <Reply task={t} />}
           <div className="flex flex-wrap gap-2">
-            <Btn small icon={<Check />} onClick={() => close(t.id, "done")}>Mark done</Btn>
-            <Btn small kind="plain" icon={<Copy />} onClick={() => navigator.clipboard.writeText(t.body).then(() => toast.success("Copied"))}>Copy text</Btn>
+            {t.type === "linkedin" && <Btn small kind="plain" icon={<Copy />} onClick={() => navigator.clipboard.writeText(t.body).then(() => toast.success("Copied"))}>Copy text</Btn>}
             <Btn small kind="plain" onClick={() => setOpen(t.leadId)}>Open lead</Btn>
+            <Btn small kind="plain" icon={<Check />} onClick={() => close(t.id, "done")}>Mark done</Btn>
             <Btn small kind="quiet" onClick={() => close(t.id, "dismissed")}>Dismiss</Btn>
           </div>
         </Panel>
       ))}
       <LeadDrawer leadId={open} onClose={() => setOpen(null)} />
+    </div>
+  )
+}
+
+function Reply({ task }: { task: { id: string; draft: string } }) {
+  const [text, setText] = useState(task.draft)
+  const { busy, act } = useAction()
+  return (
+    <div className="space-y-2">
+      <textarea aria-label="Your reply" className={control} rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write your reply" />
+      <Btn icon={<Send />} busy={busy} disabled={!text.trim()} onClick={() => act(() => call("send_task_reply", { taskId: task.id, body: text }), "Reply sent")}>Send reply</Btn>
     </div>
   )
 }

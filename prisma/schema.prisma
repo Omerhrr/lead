@@ -24,6 +24,12 @@ model Workspace {
   postalAddress String @default("")
   bookingUrl  String   @default("")
   research    String? // JSON: company profile, competitors, ICPs
+  alertEmail  String   @default("") // blank: the owner
+  alerts      Boolean  @default(true)
+  weeklyReport Boolean @default(true)
+  reportedOn  String?
+  calendarFeed String? // encrypted private iCal address
+  calendarAt  DateTime?
   createdAt   DateTime @default(now())
 }
 
@@ -136,6 +142,8 @@ model Mailbox {
   lastUid     Int       @default(0)
   lastSyncAt  DateTime?
   lastError   String?
+  junkUid     Int       @default(0)
+  junkSyncedAt DateTime?
   createdAt   DateTime  @default(now())
   @@unique([workspaceId, email])
 }
@@ -280,6 +288,7 @@ model Task {
   type        String // linkedin | reply_review
   title       String
   body        String
+  draft       String   @default("") // a suggested reply, ready to send
   status      String   @default("open") // open | done | dismissed
   createdAt   DateTime @default(now())
   @@index([workspaceId, status])
@@ -291,7 +300,7 @@ model Meeting {
   leadId      String
   startsAt    DateTime
   status      String   @default("confirmed") // confirmed | cancelled
-  source      String   @default("manual") // manual | cal
+  source      String   @default("manual") // manual | cal | calendar
   externalId  String?  @unique
   createdAt   DateTime @default(now())
 }
@@ -329,6 +338,9 @@ model KnowledgeSource {
   note        String           @default("")
   overview    String           @default("") // the facts worth always knowing
   learnedAt   DateTime?
+  checkedAt   DateTime? // last attempt to read it
+  refreshDays Int              @default(7) // 0: never read again by itself
+  contentHash String           @default("")
   createdAt   DateTime         @default(now())
   chunks      KnowledgeChunk[]
 }
@@ -387,6 +399,29 @@ model AuditEvent {
   detail      String   @default("")
   createdAt   DateTime @default(now())
   @@index([workspaceId, createdAt])
+}
+
+// emails to the person who runs this, sent by the worker
+model Notification {
+  id          String    @id @default(cuid())
+  workspaceId String
+  key         String // one email per key
+  subject     String
+  body        String
+  attempts    Int       @default(0)
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+  @@unique([workspaceId, key])
+}
+
+// something that is failing right now
+model Problem {
+  id          String   @id @default(cuid())
+  workspaceId String
+  key         String
+  message     String
+  since       DateTime @default(now())
+  @@unique([workspaceId, key])
 }
 
 // what was used; a SaaS plan would price these rows

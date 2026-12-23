@@ -131,3 +131,38 @@ export async function restore(workspaceId: string, id: string) {
   const r = await db.campaign.updateMany({ where: { id, workspaceId, status: "archived" }, data: { status: "paused", pauseReason: null } })
   if (!r.count) throw notFound("Archived campaign")
 }
+
+export interface Brief {
+  name: string; targetRole: string; offer: string; customerProblem: string; targetGeography: string; targetCompanySize: string
+  keywords: string; exampleClients: string; positiveCriteria: string; negativeCriteria: string; instructions: string; followupInstructions: string; language: string
+}
+
+const PLANNER = `You plan a B2B email outreach campaign for our company, using only the material given.
+Never invent clients, prices, results or features. Fill every key with a plain string:
+name (short campaign name), targetRole (job titles to write to), offer (what we offer, two sentences), customerProblem (the problem it solves for this audience),
+targetGeography, targetCompanySize, keywords (industries and search words, comma separated), exampleClients (only clients the material names, else empty),
+positiveCriteria (visible signs a company is a good fit), negativeCriteria (who to leave out, including competitors and obvious misfits),
+instructions (how the first email should sound and what to lead with), followupInstructions (what each follow-up adds), language.`
+
+/** A complete brief written from our research, ready to be read and changed. Nothing is saved. */
+export async function generateBrief(workspaceId: string, input: { audience?: string; notes?: string }): Promise<Brief> {
+  const ws = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } })
+  const [facts, sources] = await Promise.all([
+    db.replyFact.findMany({ where: { workspaceId }, take: 30 }),
+    db.knowledgeSource.findMany({ where: { workspaceId, campaignId: null, status: "ready" } }),
+  ])
+  if (!ws.research && !ws.offer && !sources.length && !input.notes) throw new AppError("Research your company first, or describe what you sell and who it is for")
+  const material = [
+    `Our company: ${ws.companyName}. ${ws.offer}`,
+    ws.research && `Research: ${ws.research.slice(0, 7000)}`,
+    ...sources.map((s) => `About ${s.title}:\n${s.overview.slice(0, 2500)}`),
+    ...facts.map((f) => `Q: ${f.question} A: ${f.answer}`),
+    input.audience && `Write the campaign for this audience: ${input.audience}`,
+    input.notes && `Wishes from the person: ${input.notes}`,
+  ].filter(Boolean).join("\n\n").slice(0, 16_000)
+  const r = await llm.json<Record<keyof Brief, unknown>>(workspaceId, PLANNER, material, 2000)
+  const keys = ["name", "targetRole", "offer", "customerProblem", "targetGeography", "targetCompanySize", "keywords", "exampleClients", "positiveCriteria", "negativeCriteria", "instructions", "followupInstructions", "language"] as const
+  const brief = Object.fromEntries(keys.map((k) => [k, llm.asText(r[k]).slice(0, 3900)])) as unknown as Brief
+  if (!brief.offer || !brief.targetRole) throw new AppError("The AI did not return a usable plan; try again", 502)
+  return { ...brief, name: brief.name || input.audience || "New campaign", customerProblem: brief.customerProblem || brief.offer, language: brief.language || "English" }
+}

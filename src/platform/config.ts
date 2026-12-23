@@ -39,6 +39,9 @@ export const config = {
     },
   },
   get allowPrivateFetch() { return env("ALLOW_PRIVATE_FETCH") === "true" }, // tests only
+  /** a headless Chrome for pages that need JavaScript: its DevTools address, or a local binary */
+  get rendererUrl() { return env("RENDERER_URL") },
+  get chromiumPath() { return env("CHROMIUM_PATH") },
   get calSecret() { return env("CAL_WEBHOOK_SECRET") },
   get workerEnabled() { return env("WORKER_ENABLED") !== "false" },
   get workerMs() { return Number(env("WORKER_INTERVAL_MS")) || 60_000 },

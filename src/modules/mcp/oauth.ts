@@ -152,5 +152,6 @@ export async function actorForAccessToken(raw: string): Promise<Actor | null> {
   const t = await db.oAuthToken.findUnique({ where: { hash: sha256(raw) } })
   if (!t || t.kind !== "access" || t.revokedAt || t.expiresAt < new Date()) return null
   const actor = await actorFor(t.userId, t.workspaceId)
-  return actor && { ...actor, canWrite: actor.canWrite && t.scope.split(" ").includes("write") }
+  const write = t.scope.split(" ").includes("write")
+  return actor && { ...actor, canWrite: actor.canWrite && write, full: write }
 }

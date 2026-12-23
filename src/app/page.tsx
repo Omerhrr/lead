@@ -1,6 +1,6 @@
 "use client"
 import * as Dialog from "@radix-ui/react-dialog"
-import { Bot, BookOpen, Building2, CheckSquare, Home as HomeIcon, Inbox as InboxIcon, LogOut, Menu as MenuIcon, Moon, Send, Settings as SettingsIcon, Sun, Users } from "lucide-react"
+import { BarChart3, Bot, BookOpen, Building2, CheckSquare, Home as HomeIcon, Inbox as InboxIcon, LogOut, Menu as MenuIcon, Moon, Send, Settings as SettingsIcon, Sun, Users } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useState } from "react"
 import { ConfirmHost, api, cx, useTool } from "@/components/app/kit"
@@ -9,6 +9,7 @@ import { Campaigns } from "@/components/app/campaigns"
 import { Inbox, Tasks } from "@/components/app/inbox"
 import { Knowledge, Research } from "@/components/app/knowledge"
 import { Assistant } from "@/components/app/assistant"
+import { Reports } from "@/components/app/reports"
 import { Settings } from "@/components/app/settings"
 import { LeadTable } from "@/components/app/leads"
 import { PageHead } from "@/components/app/kit"
@@ -19,6 +20,7 @@ const NAV = [
   { id: "leads", label: "Leads", icon: Users },
   { id: "inbox", label: "Inbox", icon: InboxIcon },
   { id: "tasks", label: "Tasks", icon: CheckSquare },
+  { id: "reports", label: "Reports", icon: BarChart3 },
   { id: "research", label: "Research", icon: Building2 },
   { id: "knowledge", label: "Knowledge", icon: BookOpen },
   { id: "assistant", label: "Assistant", icon: Bot },
@@ -41,9 +43,9 @@ export default function Page() {
   const [head, id] = path.split("/")
   const view = NAV.some((n) => n.id === head) ? head : "home"
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside className="sticky top-0 hidden h-dvh lg:block"><Sidebar view={view} go={go} email={me.email} /></aside>
-      <header className="sticky top-0 z-30 flex items-center gap-3 bg-ink px-3 py-2 text-white lg:hidden">
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] print:!block">
+      <aside className="sticky top-0 hidden h-dvh lg:block print:!hidden"><Sidebar view={view} go={go} email={me.email} /></aside>
+      <header className="sticky top-0 z-30 flex items-center gap-3 bg-ink px-3 py-2 text-white lg:hidden print:hidden">
         <button aria-label="Open menu" className="rounded-lg p-2 hover:bg-white/10" onClick={() => setMenu(true)}><MenuIcon className="size-5" /></button>
         <b>{NAV.find((n) => n.id === view)!.label}</b>
       </header>
@@ -57,17 +59,30 @@ export default function Page() {
         </Dialog.Portal>
       </Dialog.Root>
       <main className="mx-auto w-full max-w-6xl min-w-0 p-4 sm:p-6 lg:p-8">
+        <Health />
         {view === "home" && <Home go={go} />}
         {view === "campaigns" && <Campaigns id={id} go={go} />}
         {view === "leads" && <div className="space-y-5"><PageHead title="Leads" sub="Everyone, across all campaigns" /><LeadTable /></div>}
         {view === "inbox" && <Inbox />}
         {view === "tasks" && <Tasks />}
+        {view === "reports" && <Reports />}
         {view === "research" && <Research go={go} />}
         {view === "knowledge" && <Knowledge />}
         {view === "assistant" && <Assistant />}
         {view === "settings" && <Settings admin={me.role === "owner" || me.role === "admin"} />}
       </main>
       <ConfirmHost />
+    </div>
+  )
+}
+
+function Health() {
+  const { data } = useTool("get_health", {}, 60000)
+  if (!data || data.ok) return null
+  return (
+    <div role="alert" className="mb-5 space-y-1 rounded-xl border border-danger/40 bg-danger/10 p-4 text-sm print:hidden">
+      <p className="font-semibold text-danger">Something needs attention</p>
+      {data.problems.map((p: { message: string }) => <p key={p.message} className="break-words">{p.message}</p>)}
     </div>
   )
 }

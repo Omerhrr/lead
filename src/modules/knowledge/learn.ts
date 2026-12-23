@@ -1,4 +1,5 @@
 // Learn a business from its website or from text, in the background.
+import { createHash } from "crypto"
 import { db } from "@/platform/db"
 import { AppError, notFound } from "@/platform/errors"
 import * as llm from "@/modules/llm"
@@ -50,17 +51,24 @@ export async function study(sourceId: string) {
       const docs = dedupe(await crawl(s.url, (n) => note({ note: `Read ${n} pages` })))
       const size = docs.reduce((n, d) => n + d.text.length, 0)
       if (size < 200) throw new Error("Very little text could be read. The site may need JavaScript; paste the text or upload a document instead.")
+      const contentHash = createHash("sha256").update(docs.map((d) => d.text).sort().join("\n")).digest("hex")
+      // nothing changed since last time: no need to study it again
+      if (s.learnedAt && contentHash === s.contentHash) {
+        await note({ status: "ready", learnedAt: new Date(), checkedAt: new Date(), note: `Learned from ${docs.length} pages, unchanged` })
+        return
+      }
       await note({ note: `Studying ${docs.length} pages` })
       const overview = await digest(s.workspaceId, docs)
       // replace only once the new reading has worked
       await db.$transaction([
         db.knowledgeChunk.deleteMany({ where: { sourceId } }),
         db.knowledgeChunk.createMany({ data: docs.flatMap((d) => chunk(d.text).map((text) => ({ sourceId, url: d.url, text }))) }),
-        db.knowledgeSource.update({ where: { id: sourceId }, data: { status: "ready", overview, learnedAt: new Date(), note: `Learned from ${docs.length} pages` } }),
+        db.knowledgeSource.update({ where: { id: sourceId }, data: { status: "ready", overview, contentHash, learnedAt: new Date(), checkedAt: new Date(), note: `Learned from ${docs.length} pages` } }),
       ])
     } catch (e) {
       const why = (e instanceof Error ? e.message : "Could not learn").slice(0, 300)
       // a failed re-read keeps what was learned before
+      await note({ checkedAt: new Date() })
       await note(s.learnedAt ? { status: "ready", note: `Could not read again, keeping the earlier version. ${why}` } : { status: "failed", note: why })
     }
   } finally {
@@ -96,6 +104,21 @@ export async function relearn(workspaceId: string, id: string) {
   const r = await db.knowledgeSource.updateMany({ where: { id, workspaceId, kind: "website" }, data: { status: "learning", note: "Reading again" } })
   if (!r.count) throw notFound("Website")
   void study(id)
+}
+
+export async function setRefresh(workspaceId: string, id: string, refreshDays: number) {
+  const r = await db.knowledgeSource.updateMany({ where: { id, workspaceId, kind: "website" }, data: { refreshDays } })
+  if (!r.count) throw notFound("Website")
+}
+
+/** Read again any website whose turn has come, one at a time. */
+export async function refreshDue() {
+  if (studying.size || !llm.isConfigured()) return
+  const sites = await db.knowledgeSource.findMany({ where: { kind: "website", status: "ready", refreshDays: { gt: 0 } }, orderBy: { checkedAt: "asc" } })
+  const due = sites.find((s) => Date.now() - (s.checkedAt ?? s.learnedAt ?? s.createdAt).getTime() >= s.refreshDays * 86_400_000)
+  if (!due) return
+  await db.knowledgeSource.update({ where: { id: due.id }, data: { status: "learning", note: "Checking for changes", checkedAt: new Date() } })
+  void study(due.id)
 }
 
 /** Restart anything a server restart interrupted. */

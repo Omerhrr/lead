@@ -12,7 +12,7 @@ export async function deliver(
   ws: Workspace,
   lead: Lead,
   mailbox: Mailbox,
-  input: { kind: "touch" | "autopilot" | "manual"; subject: string; body: string }
+  input: { kind: "touch" | "autopilot" | "manual"; subject: string; body: string; ics?: string }
 ) {
   if (lead.status === "suppressed" || (await isSuppressed(ws.id, lead.email, lead.domain))) {
     throw new AppError("This contact is on the do-not-contact list")
@@ -25,7 +25,7 @@ export async function deliver(
   const subject = input.kind === "touch" && !last ? input.subject : `Re: ${input.subject.replace(/^(re:\s*)+/i, "")}`
   const { messageId } = await mail.send(mailbox, {
     to: lead.email, subject, text: input.body + footer, fromName: ws.senderName,
-    inReplyTo: last?.messageId ?? undefined, references: thread.map((m) => m.messageId!), unsubscribeUrl,
+    inReplyTo: last?.messageId ?? undefined, references: thread.map((m) => m.messageId!), unsubscribeUrl, ics: input.ics,
   })
   await db.message.create({
     data: { leadId: lead.id, direction: "out", kind: input.kind, status: "sent", subject, body: input.body, messageId, mailboxId: mailbox.id },

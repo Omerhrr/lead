@@ -18,7 +18,7 @@ export interface Tool {
   outbound?: boolean
   /** returns text written by strangers */
   untrusted?: boolean
-  /** carries secrets or account control: screens only, never given to an AI or API key */
+  /** carries secrets or account control: screens and signed-in AI apps (actor.full), not API keys or the in-app assistant */
   appOnly?: boolean
   run: (actor: Actor, args: any) => Promise<unknown>
 }
@@ -35,7 +35,7 @@ export const jsonSchema = (t: Tool) => {
 export type Surface = "app" | "external"
 
 export function allowed(t: Tool, actor: Actor, surface: Surface) {
-  if (surface === "external" && t.appOnly) return false
+  if (surface === "external" && t.appOnly && !actor.full) return false
   if (t.write && !actor.canWrite) return false
   if (t.admin && !isAdmin(actor)) return false
   return true
@@ -43,7 +43,7 @@ export function allowed(t: Tool, actor: Actor, surface: Surface) {
 
 export async function runTool(tools: Tool[], name: string, args: unknown, actor: Actor, surface: Surface) {
   const t = tools.find((x) => x.name === name)
-  if (!t || (surface === "external" && t.appOnly)) throw new AppError(`Unknown action ${name}`, 404)
+  if (!t || (surface === "external" && t.appOnly && !actor.full)) throw new AppError(`Unknown action ${name}`, 404)
   if (!allowed(t, actor, surface)) throw new AppError("You do not have permission to do that", 403)
   const parsed = t.input.safeParse(args ?? {})
   if (!parsed.success) throw new AppError(parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "))

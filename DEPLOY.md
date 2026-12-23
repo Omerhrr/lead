@@ -5,7 +5,8 @@ Add an A record: `jidout.rogan.live` -> your VPS IP address.
 
 ## 2. Server
 Your VPS already runs Caddy (`booklet-caddy-1`) on ports 80 and 443, so Jidout does not start its own.
-It publishes no ports. Building needs about 2 GB of free memory (`free -h`).
+It publishes no ports. Building needs about 2 GB of free memory (`free -h`). Running it takes about 1 GB, a part of which
+is the headless browser used for JavaScript-only websites (capped at 768 MB).
 
 Find the network Caddy is on:
 
@@ -20,7 +21,7 @@ Find the network Caddy is on:
     nano .env
 
 Set `APP_SECRET`, `OWNER_EMAIL`, `DEEPSEEK_API_KEY`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`.
-If the command in step 2 printed something other than `booklet_default`, put it in `PROXY_NETWORK`.
+If the command in step 2 printed something other than `booklet_booklet`, put it in `PROXY_NETWORK`.
 
 ## 4. Start
 
@@ -51,6 +52,11 @@ Open https://jidout.rogan.live and sign in with OWNER_EMAIL. If the email does n
 
 ## Update
     git pull && docker compose up -d --build
+
+## Alerts, calendar and reports
+- **Alerts** go to OWNER_EMAIL; change that under Settings, Sender.
+- **Calendar:** paste your calendar's private iCal address under Settings, Sender. Treat that
+  address like a password. It is stored encrypted and never shown again.
 
 ## Back up
     docker compose stop jidout

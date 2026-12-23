@@ -12,6 +12,8 @@ export interface Actor {
   role: Role
   /** read-only API keys and OAuth grants narrow this */
   canWrite: boolean
+  /** an AI app the person signed in to themselves may use account tools too */
+  full?: boolean
 }
 export const isAdmin = (a: Actor) => a.role === "owner" || a.role === "admin"
 

@@ -12,9 +12,10 @@ services:
       SEARXNG_URL: http://searxng:8080
       DATABASE_URL: file:/data/jidout.db
       DATA_DIR: /data
+      RENDERER_URL: http://renderer:9222
     volumes: ["data:/data"]
-    depends_on: [searxng]
-    networks: [default, proxy]
+    depends_on: [searxng, renderer]
+    networks: [default, proxy, render]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 30s
@@ -29,11 +30,22 @@ services:
       GRANIAN_HOST: 0.0.0.0
     volumes: ["./deploy/searxng.yml:/etc/searxng/settings.yml:ro"]
 
+  # A headless browser for sites that only show text after JavaScript runs. It has no
+  # route out: the app fetches every page for it, through the same address checks.
+  renderer:
+    image: chromedp/headless-shell:stable
+    restart: unless-stopped
+    shm_size: 256m
+    mem_limit: 768m
+    networks: [render]
+
 networks:
+  render:
+    internal: true
   # the network your Caddy container is on
   proxy:
     external: true
-    name: ${PROXY_NETWORK:-booklet_default}
+    name: ${PROXY_NETWORK:-booklet_booklet}
 
 volumes:
   data:

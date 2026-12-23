@@ -1,10 +1,17 @@
 import { db } from "@/platform/db"
 import { notFound } from "@/platform/errors"
 import { emit } from "@/platform/events"
+import { bookMeeting } from "./meetings"
+import { sendManual } from "./send"
+import { AppError } from "@/platform/errors"
+import { mailboxFor, deliver } from "./send"
+import { invitation } from "./calendar"
 
 export { deliver, sendManual } from "./send"
 export { handleIncoming, newText } from "./inbound"
 export { sendDue, answerDue, optimize, pValue } from "./engine"
+export { bookMeeting }
+export { connectCalendar, syncCalendar, syncCalendars, parseCalendar, invitation } from "./calendar"
 
 export async function inbox(workspaceId: string, filter: "all" | "hot" | "replied" = "all") {
   const leads = await db.lead.findMany({
@@ -22,21 +29,50 @@ export async function inbox(workspaceId: string, filter: "all" | "hot" | "replie
 
 export async function tasks(workspaceId: string) {
   const rows = await db.task.findMany({ where: { workspaceId, status: "open" }, orderBy: { createdAt: "asc" }, take: 200 })
-  return rows
+  // tasks made before drafts had their own field kept the suggestion in the body
+  return rows.map((t) => (!t.draft && t.title.startsWith("Review the suggested reply") ? { ...t, draft: t.body, body: "" } : t))
+}
+
+/** Send the answer for a waiting reply: the suggestion, or your own words. */
+export async function sendTaskReply(workspaceId: string, taskId: string, body?: string) {
+  const task = (await tasks(workspaceId)).find((t) => t.id === taskId && t.type === "reply_review")
+  if (!task) throw new AppError("That reply is no longer waiting", 404)
+  const text = (body ?? task.draft).trim()
+  if (!text) throw new AppError("Write the reply first")
+  // claimed first, so two clicks never send two emails
+  const claimed = await db.task.updateMany({ where: { id: taskId, status: "open" }, data: { status: "done" } })
+  if (!claimed.count) throw new AppError("That reply is already being sent")
+  try {
+    await sendManual(workspaceId, task.leadId, text)
+  } catch (e) {
+    await db.task.update({ where: { id: taskId }, data: { status: "open" } })
+    throw e
+  }
+  return { sent: true }
+}
+
+/** Record a meeting and email the lead a calendar invitation. */
+export async function invite(workspaceId: string, leadId: string, input: { startsAt: Date; minutes: number; location?: string }) {
+  const lead = await db.lead.findFirst({ where: { id: leadId, workspaceId }, include: { messages: { orderBy: { createdAt: "desc" }, take: 1 } } })
+  if (!lead) throw new AppError("Lead not found", 404)
+  if (!lead.messages.length) throw new AppError("There is no conversation with this lead yet")
+  if (input.startsAt < new Date()) throw new AppError("That time has passed")
+  const ws = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } })
+  const box = await mailboxFor(workspaceId, lead.mailboxId)
+  const location = input.location?.trim() ?? ""
+  const title = `${ws.companyName || ws.senderName} and ${lead.company || lead.name || lead.email}`
+  const ics = invitation({
+    uid: `${lead.id}-${input.startsAt.getTime()}@jidout`, start: input.startsAt, minutes: input.minutes, title, location,
+    from: { name: ws.senderName, email: box.email }, to: { name: lead.name || lead.email, email: lead.email },
+  })
+  const body = `I've sent you a calendar invitation for our call.${location ? ` We'll meet here: ${location}` : ""}\n\n${ws.senderName}`
+  await deliver(ws, lead, box, { kind: "manual", subject: lead.messages[0].subject, body, ics })
+  await bookMeeting(workspaceId, leadId, input.startsAt, "manual")
+  return { sent: true }
 }
 
 export const closeTask = (workspaceId: string, id: string, status: "done" | "dismissed") =>
   db.task.updateMany({ where: { id, workspaceId }, data: { status } })
-
-export async function bookMeeting(workspaceId: string, leadId: string, startsAt: Date, source: "manual" | "cal" = "manual", externalId?: string) {
-  const lead = await db.lead.findFirst({ where: { id: leadId, workspaceId } })
-  if (!lead) throw notFound("Lead")
-  const data = { workspaceId, leadId, startsAt, source, status: "confirmed" }
-  if (externalId) await db.meeting.upsert({ where: { externalId }, update: data, create: { ...data, externalId } })
-  else await db.meeting.create({ data })
-  await db.lead.update({ where: { id: leadId }, data: { stage: "booked", isHot: true, nextTouchAt: null, replyDueAt: null } })
-  await emit(workspaceId, "meeting.booked", { leadId, email: lead.email, startsAt })
-}
 
 /** Cal.com booking webhook: a real booking by someone we emailed. */
 export async function calBooking(event: string, payload: { uid?: string; startTime?: string; attendees?: Array<{ email?: string }> }) {

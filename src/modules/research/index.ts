@@ -5,6 +5,7 @@ import * as llm from "@/modules/llm"
 import { readSite, search } from "./web"
 
 export * from "./web"
+export { render, canRender } from "./render"
 
 export interface Research {
   website: string

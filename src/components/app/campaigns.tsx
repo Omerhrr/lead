@@ -5,22 +5,9 @@ import { Badge, Btn, Empty, Form, Loading, Menu, Modal, PageHead, Panel, Tabs, c
 import { FindLeads } from "./find"
 import { LeadTable } from "./leads"
 import { Route } from "./route"
+import { BRIEF } from "./brief"
+import { NewCampaign } from "./new-campaign"
 
-export const BRIEF: Field[] = [
-  { name: "name", label: "Campaign name", required: true },
-  { name: "targetRole", label: "Who you want to reach", required: true, placeholder: "Founder, Operations Manager" },
-  { name: "offer", label: "What you offer", type: "area", required: true },
-  { name: "customerProblem", label: "Problem it solves", type: "area", required: true },
-  { name: "targetGeography", label: "Where", placeholder: "Lagos" },
-  { name: "targetCompanySize", label: "Company size" },
-  { name: "keywords", label: "Industries and keywords" },
-  { name: "exampleClients", label: "Example clients" },
-  { name: "positiveCriteria", label: "Good signs" },
-  { name: "negativeCriteria", label: "Rule out" },
-  { name: "instructions", label: "How to write", type: "area" },
-  { name: "followupInstructions", label: "Follow-up guidance", type: "area" },
-  { name: "language", label: "Language", placeholder: "English" },
-]
 const SENDING: Field[] = [
   { name: "dailyLimit", label: "Emails per day", type: "number", hint: "First emails and follow-ups together" },
   { name: "maxTouches", label: "Emails per person", type: "number" },
@@ -74,9 +61,7 @@ function CampaignList({ go }: { go: (path: string) => void }) {
           ))}
         </ul>
       </Panel>
-      <Modal wide open={creating} onClose={() => setCreating(false)} title="New campaign" description="Say what you sell and who should hear about it. You can change all of this later.">
-        <Form fields={BRIEF} submit="Create campaign" done="Campaign created" cancel={() => setCreating(false)} onSubmit={async (v) => { const r = await call("create_campaign", v); setCreating(false); go(`campaigns/${r.campaignId}`) }} />
-      </Modal>
+      <NewCampaign open={creating} onClose={() => setCreating(false)} go={go} />
     </div>
   )
 }

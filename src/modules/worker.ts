@@ -6,6 +6,8 @@ import * as knowledge from "@/modules/knowledge"
 import * as leads from "@/modules/leads"
 import * as outreach from "@/modules/outreach"
 import * as webhooks from "@/modules/webhooks"
+import * as notify from "@/modules/notify"
+import { beat } from "@/platform/problems"
 
 const g = globalThis as { jidoutTimer?: ReturnType<typeof setInterval>; jidoutBusy?: boolean }
 
@@ -22,6 +24,8 @@ export async function runOnce() {
   g.jidoutBusy = true
   try {
     webhooks.register()
+    notify.register()
+    beat()
     await safely("mailbox setup", mail.ensureEnvMailbox)
     await safely("learning", knowledge.resumeLearning)
     for (const box of await db.mailbox.findMany()) {
@@ -38,7 +42,11 @@ export async function runOnce() {
         await safely("optimise", () => outreach.optimize(c.id))
       }
     }
+    await safely("calendar", outreach.syncCalendars)
+    await safely("re-reading", knowledge.refreshDue)
     await safely("webhooks", webhooks.deliverPending)
+    await safely("alerts", notify.flush)
+    beat()
   } finally {
     g.jidoutBusy = false
   }
@@ -46,6 +54,8 @@ export async function runOnce() {
 
 export function startWorker() {
   webhooks.register()
+  notify.register()
   if (g.jidoutTimer || !config.workerEnabled) return
+  beat()
   g.jidoutTimer = setInterval(() => void runOnce(), config.workerMs)
 }

@@ -4,7 +4,7 @@
 import { spawn, execSync } from "child_process"
 import { createServer } from "http"
 import { connect } from "net"
-import { mkdtempSync, existsSync } from "fs"
+import { mkdtempSync, existsSync, readFileSync } from "fs"
 import { tmpdir } from "os"
 import path from "path"
 import { createHmac } from "crypto"
@@ -28,10 +28,13 @@ const env: Record<string, string> = {
   DEEPSEEK_API_KEY: "test", LLM_BASE_URL: "http://127.0.0.1:3918",
   SEARXNG_URL: "http://127.0.0.1:3919", OVERPASS_URL: "http://127.0.0.1:3919/overpass", SERPER_API_KEY: "", BRAVE_API_KEY: "",
   GMAIL_USER: OWNER, GMAIL_APP_PASSWORD: "abcd efgh ijkl mnop", SMTP_HOST: "127.0.0.1", SMTP_PORT: "2525", IMAP_HOST: "127.0.0.1", IMAP_PORT: "1143",
+  ...(existsSync("/usr/bin/google-chrome") ? { CHROMIUM_PATH: "/usr/bin/google-chrome" } : {}),
   MAIL_INSECURE: "true", ALLOW_PRIVATE_FETCH: "true", WORKER_INTERVAL_MS: "700", REPLY_DELAY_MS: "100", CAL_WEBHOOK_SECRET: "calsecret",
 }
 
 let failures = 0
+const has = (cmd: string) => { try { execSync(`command -v ${cmd}`, { stdio: "ignore" }); return true } catch { return false } }
+const hasOcr = has("tesseract") && has("pdftoppm")
 const check = (name: string, ok: unknown, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` ${detail}`}`)
   if (!ok) failures++
@@ -49,21 +52,21 @@ async function until<T>(what: string, fn: () => Promise<T | undefined | null | f
 }
 
 // ---------- mail ----------
-const outbox: Array<{ to: string; subject: string; text: string; messageId: string; headers: Map<string, unknown> }> = []
+const outbox: Array<{ to: string; subject: string; text: string; messageId: string; headers: Map<string, unknown>; ics: string }> = []
 const smtp = new SMTPServer({
   authOptional: true, disabledCommands: ["STARTTLS"], allowInsecureAuth: true,
   onAuth: (a: any, _s: any, cb: any) => (a.password === "abcdefghijklmnop" ? cb(null, { user: a.username }) : cb(new Error("Invalid login: 535"))),
   onData(stream: any, _s: any, cb: any) {
     simpleParser(stream).then((m) => {
-      outbox.push({ to: (m.to as any).value[0].address, subject: m.subject ?? "", text: m.text ?? "", messageId: m.messageId ?? "", headers: m.headers })
+      outbox.push({ to: (m.to as any).value[0].address, subject: m.subject ?? "", text: m.text ?? "", messageId: m.messageId ?? "", headers: m.headers, ics: m.attachments.filter((a: any) => a.contentType === "text/calendar").map((a: any) => a.content.toString()).join("") })
       cb()
     })
   },
 })
-const imap = hoodiecrow({ plugins: ["ID", "UNSELECT"], storage: { INBOX: { messages: [] } }, users: { [OWNER]: { password: "abcdefghijklmnop" } } })
+const imap = hoodiecrow({ plugins: ["ID", "UNSELECT"], storage: { INBOX: { messages: [] }, "": { separator: "/", folders: { Spam: { messages: [] } } } }, users: { [OWNER]: { password: "abcdefghijklmnop" } } })
 
 /** put a message into the inbox with a plain IMAP APPEND */
-function deliver(raw: string) {
+function deliver(raw: string, folder = "INBOX") {
   return new Promise<void>((resolve, reject) => {
     const sock = connect(1143, "127.0.0.1")
     let step = 0
@@ -72,7 +75,7 @@ function deliver(raw: string) {
     sock.on("data", (d) => {
       buf += d.toString()
       if (step === 0 && buf.includes("* OK")) { step = 1; buf = ""; sock.write(`a LOGIN "${OWNER}" "abcdefghijklmnop"\r\n`) }
-      else if (step === 1 && /^a OK/m.test(buf)) { step = 2; buf = ""; sock.write(`b APPEND INBOX {${Buffer.byteLength(raw)}}\r\n`) }
+      else if (step === 1 && /^a OK/m.test(buf)) { step = 2; buf = ""; sock.write(`b APPEND ${folder} {${Buffer.byteLength(raw)}}\r\n`) }
       else if (step === 2 && buf.includes("+")) { step = 3; buf = ""; sock.write(`${raw}\r\n`) }
       else if (step === 3 && /^b (OK|NO|BAD)/m.test(buf)) { sock.end(); if (/^b OK/m.test(buf)) resolve(); else reject(new Error(buf)) }
     })
@@ -83,6 +86,10 @@ const email = (from: string, subject: string, body: string, extra: string[] = []
 
 // ---------- DeepSeek ----------
 const llmRequests: any[] = []
+let outOfCredit = false
+/** calendar and website content the tests change as they go */
+let calendar = ""
+let changing = "The sauna opens at noon."
 const answer = (content: string | null, tool_calls?: unknown) => ({ choices: [{ message: { role: "assistant", content, tool_calls } }], usage: { total_tokens: 10 } })
 function fakeModel(body: any) {
   llmRequests.push(body)
@@ -97,6 +104,7 @@ function fakeModel(body: any) {
     return /block/i.test(user) ? call("add_suppressions", { values: ["blocked.example"] }) : /reply/i.test(user) ? call("send_reply", { leadId: user.split(" ").at(-1), body: "Hello from the assistant" }) : call("list_campaigns", {})
   }
   // real models often send lists where a line of text is expected
+  if (system.includes("You plan a B2B email outreach campaign")) return j({ name: "Hotels in Nigeria", targetRole: ["Manager", "Owner"], offer: "Booking software", customerProblem: "", targetGeography: "Nigeria", targetCompanySize: 20, keywords: ["hotels"], exampleClients: "", positiveCriteria: ["no booking page"], negativeCriteria: "chains", instructions: "Lead with missed bookings.", followupInstructions: "One new point each.", language: "English" })
   if (system.includes("Describe this company")) return j({ summary: "A spa.", offer: ["Massage", "Facials"], proofPoints: "Open all week", competitorQuery: ["spas", "Abuja"] })
   if (system.includes("competitors (up to 5")) return j({ competitors: [], icps: [{ name: "Hotels", targetRole: ["Manager", "Owner"], geography: ["Nigeria"], companySize: 20, problem: "Guests ask for spas", keywords: ["hotels", "resorts"], signals: ["no spa", "many rooms"] }] })
   if (system.includes("single words likely to appear")) return j({ terms: ["price", "pricing", "fee"] })
@@ -120,7 +128,7 @@ function fakeModel(body: any) {
 const llm = createServer((req, res) => {
   let body = ""
   req.on("data", (d) => (body += d))
-  req.on("end", () => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(fakeModel(JSON.parse(body)))) })
+  req.on("end", () => { res.setHeader("content-type", "application/json"); if (outOfCredit) { res.statusCode = 402; return res.end("{}") } res.end(JSON.stringify(fakeModel(JSON.parse(body)))) })
 })
 
 // ---------- search and websites ----------
@@ -165,10 +173,13 @@ const web = createServer((req, res) => {
     req.on("data", (d) => (body += d))
     return void req.on("end", () => { hooksSeen.push({ event: String(req.headers["x-jidout-event"]), signature: String(req.headers["x-jidout-signature"]), body }); res.end("ok") })
   }
+  if (url.pathname === "/cal.ics") { res.setHeader("content-type", "text/calendar"); return res.end(calendar) }
   const acme = url.hostname === "127.0.0.2"
   res.setHeader("content-type", "text/html")
   if (url.pathname === "/list") return res.end(`<ol><li><a href="http://127.0.0.11:3919/about-us">one</a></li><li><a href="https://linkedin.com/company/x">skip</a></li></ol>`)
   const n = Number(url.hostname.split(".")[3])
+  if (n === 21) return res.end(url.pathname === "/" ? `<div id="app"></div><script>document.getElementById("app").innerHTML = "<h1>Orbit Gym</h1><p>" + ["Monthly", "membership", "costs", "9,000", "naira."].join(" ") + " We have free weights, treadmills, rowing machines and a quiet stretching room. Classes run every morning and evening, coaches are on the floor all day, and there is parking behind the building for members.</p>"</script>` : "")
+  if (n === 22) return res.end(url.pathname === "/" ? `<h1>Steam House</h1><p>${changing}</p><p>Steam House is a small bathhouse with a sauna, a cold plunge, two steam rooms and a quiet tea corner. Towels and slippers are provided. Children are not admitted, and booking ahead is advised on weekends and public holidays.</p>` : "")
   if (n === 20) {
     if (url.pathname === "/robots.txt") { res.setHeader("content-type", "text/plain"); return res.end("User-agent: *\nDisallow: /private") }
     if (url.pathname === "/sitemap.xml") { res.setHeader("content-type", "application/xml"); return res.end(`<urlset><url><loc>http://127.0.0.20:3919/treatments</loc></url></urlset>`) }
@@ -271,6 +282,19 @@ async function main() {
     await deliver(email("info@bolt.example", "Re: quick question", "Can we get a refund if it fails?", [`In-Reply-To: ${toBolt.messageId}`]))
     await until("unsure answers become a task", async () => (await ok("list_tasks")).some((t: any) => t.type === "reply_review"))
     check("unsure answer is not sent", outbox.filter((m) => m.to === "info@bolt.example").length === 1)
+    await until("you are told a reply is waiting", () => outbox.some((m) => m.to === OWNER && m.subject.includes("is waiting") && m.text.includes("refund")), 30_000)
+    const waiting = (await ok("list_tasks")).find((t: any) => t.type === "reply_review")
+    check("the task shows their message and the draft apart", waiting.body.includes("refund") && waiting.draft.startsWith("I am not sure."), JSON.stringify(waiting))
+    const both = await Promise.all([tool("send_task_reply", { taskId: waiting.id, body: "No refunds, sorry." }), tool("send_task_reply", { taskId: waiting.id, body: "No refunds, sorry." })])
+    check("one click sends the reply, once", both.filter((r) => r.status === 200).length === 1 && outbox.filter((m) => m.to === "info@bolt.example" && m.text.includes("No refunds")).length === 1, JSON.stringify(both))
+    check("and clears the task", !(await ok("list_tasks")).some((t: any) => t.id === waiting.id))
+
+    await ok("add_lead", { campaignId, email: "kemi@junked.example", name: "Kemi" })
+    await ok("review_leads", { leadIds: [(await ok("search_leads", { q: "kemi@" })).leads[0].id], decision: "approved" })
+    const toKemi = await until("Kemi is emailed", () => outbox.find((m) => m.to === "kemi@junked.example"), 30_000)
+    await deliver(email("kemi@junked.example", "Re: quick question", "Yes, I am interested.", [`In-Reply-To: ${toKemi!.messageId}`]), "Spam")
+    await until("a reply in the spam folder is found", () => db.message.findFirst({ where: { direction: "in", body: { contains: "I am interested" } } }), 30_000)
+    await until("you are told someone is interested", () => outbox.some((m) => m.to === OWNER && m.subject.includes("Kemi is interested")), 30_000)
 
     await deliver(email("friend@personal.example", "lunch?", "Are you free?"))
     await deliver(email("sam@csv.example", "Re: quick question", "Please unsubscribe me.\n\n> Hi there"))
@@ -418,6 +442,71 @@ async function main() {
     check("research saved before the fix is repaired", repaired.keywords === "hotels" && repaired.signals === "no spa")
     await ok("create_campaign", { name: repaired.name, targetRole: repaired.targetRole, offer: study.company.offer, customerProblem: repaired.problem, targetGeography: repaired.geography, targetCompanySize: repaired.companySize, keywords: repaired.keywords, positiveCriteria: repaired.signals })
 
+    // ---------- campaign written from research ----------
+    const brief = await ok("generate_campaign_brief", { audience: "Hotels" })
+    check("a whole brief is written from research", brief.name === "Hotels in Nigeria" && brief.targetRole === "Manager, Owner" && brief.customerProblem === "Booking software" && brief.negativeCriteria === "chains" && brief.followupInstructions, JSON.stringify(brief))
+    check("the brief can be saved as it is", (await tool("create_campaign", brief)).status === 200)
+
+    // ---------- reports ----------
+    const report = await ok("get_report", { days: 30 })
+    const clinics = report.campaigns.find((c: any) => c.name === "Clinics")
+    check("report adds up", report.totals.sent >= 5 && report.totals.replies >= 2 && report.totals.meetings === 1 && clinics.sent >= 5 && clinics.replyRate > 0 && clinics.replyRate <= 1, JSON.stringify(report.totals))
+    check("report has angles, steps, sources and days", report.angles.length && report.steps[0].step === 1 && report.sources.length && report.daily.length === 30)
+    check("report downloads as CSV", (await ok("export_report", { days: 7 })).csv.startsWith('"Section","Name"'))
+
+    // ---------- any calendar, and invitations ----------
+    const event = (uid: string, start: string, who: string, extra: string[] = []) => ["BEGIN:VEVENT", `UID:${uid}`, start, `ATTENDEE;CN="x";ROLE=REQ-PARTICIPANT:mailto:${who}`, ...extra, "END:VEVENT"]
+    const feed = (...events: string[][]) => ["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flat(), "END:VCALENDAR", ""].join("\r\n")
+    calendar = feed(event("g1", "DTSTART;TZID=Africa/Lagos:20270210T140000", "kemi@junked.example"), event("g2", "DTSTART:20270211T100000Z", "nobody@else.example"))
+    check("an address that is not a calendar is refused", (await tool("connect_calendar", { address: "http://127.0.0.2:3919/" })).status === 400)
+    await ok("connect_calendar", { address: "http://127.0.0.2:3919/cal.ics" })
+    const held = () => db.meeting.findMany({ where: { source: "calendar" } })
+    let rows2 = await held()
+    check("a calendar event with a lead becomes a meeting, in the right timezone", rows2.length === 1 && rows2[0].startsAt.toISOString() === "2027-02-10T13:00:00.000Z", JSON.stringify(rows2))
+    const company = await ok("get_company")
+    check("the calendar address is never given back", company.calendarConnected && !JSON.stringify(company).includes("cal.ics"))
+    calendar = feed(event("g1", "DTSTART:20270212T090000Z", "kemi@junked.example"))
+    await db.workspace.updateMany({ data: { calendarAt: null } })
+    await until("a moved meeting follows", async () => (await held())[0].startsAt.toISOString() === "2027-02-12T09:00:00.000Z")
+    calendar = feed()
+    await db.workspace.updateMany({ data: { calendarAt: null } })
+    await until("a deleted event cancels the meeting", async () => (await held())[0].status === "cancelled")
+    await ok("connect_calendar", { address: "" })
+    const kemi = (await ok("search_leads", { q: "kemi@" })).leads[0]
+    await ok("send_meeting_invite", { leadId: kemi.id, startsAt: "2027-03-01T10:00:00+01:00", location: "https://meet.example/abc" })
+    const invited = outbox.filter((m) => m.to === "kemi@junked.example").at(-1)!
+    check("the invitation carries a calendar file", invited.ics.includes("DTSTART:20270301T090000Z") && invited.ics.includes("METHOD:REQUEST"), invited.ics || invited.text)
+
+    // ---------- knowledge: JavaScript, scans, re-reading ----------
+    const learn = async (url: string) => {
+      const { sourceId } = await ok("learn_website", { url })
+      await until(`${url} is read`, async () => (await db.knowledgeSource.findUnique({ where: { id: sourceId } }))?.status !== "learning", 60_000)
+      return sourceId as string
+    }
+    const holds = async (sourceId: string, text: string) => Boolean(await db.knowledgeChunk.findFirst({ where: { sourceId, text: { contains: text } } }))
+    if (env.CHROMIUM_PATH) check("a site that needs JavaScript is read", await holds(await learn("http://127.0.0.21:3919/"), "9,000 naira"))
+    const steam = await learn("http://127.0.0.22:3919/")
+    changing = "The sauna now opens at nine."
+    await ok("set_knowledge_refresh", { sourceId: steam, everyDays: 1 })
+    await db.knowledgeSource.update({ where: { id: steam }, data: { checkedAt: new Date(Date.now() - 2 * 86_400_000) } })
+    if (!(await until("a website is read again on schedule", () => holds(steam, "opens at nine"), 60_000))) console.log(await db.knowledgeSource.findUnique({ where: { id: steam } }), await db.knowledgeChunk.findMany({ where: { sourceId: steam } }))
+    if (hasOcr) {
+      await ok("upload_file", { name: "scan.pdf", mime: "application/pdf", base64: readFileSync("scripts/fixtures/scanned.pdf").toString("base64") })
+      check("a scanned PDF is read", (await ok("list_knowledge")).files.some((f: any) => f.name === "scan.pdf" && f.readable))
+    }
+
+    // ---------- failure warnings ----------
+    check("all is well to begin with", (await ok("get_health")).ok, JSON.stringify(await ok("get_health")))
+    outOfCredit = true
+    await tool("ask_knowledge", { question: "Is there parking?" })
+    const sick = await ok("get_health")
+    check("an AI account out of credit is reported", !sick.ok && /credit/i.test(JSON.stringify(sick.problems)), JSON.stringify(sick))
+    await db.problem.updateMany({ data: { since: new Date(Date.now() - 3_600_000) } })
+    await until("and you are emailed about it", () => outbox.some((m) => m.to === OWNER && m.subject.includes("needs attention") && /credit/i.test(m.text)))
+    outOfCredit = false
+    await ok("ask_knowledge", { question: "Is there parking?" })
+    check("the warning clears when it works again", (await ok("get_health")).ok)
+
     // ---------- MCP with the official client, including OAuth ----------
     const unauth = await fetch(`${APP}/mcp`, { method: "POST", body: "{}" })
     check("MCP asks for sign-in", unauth.status === 401 && unauth.headers.get("www-authenticate")?.includes("oauth-protected-resource"))
@@ -445,7 +534,7 @@ async function main() {
     const client = new Client({ name: "e2e", version: "1" })
     await client.connect(transport())
     const tools = (await client.listTools()).tools
-    check("MCP lists tools", tools.length > 25 && !tools.some((t) => t.name === "create_api_key" || t.name === "add_mailbox"))
+    check("a signed-in AI app gets every tool", ["create_api_key", "add_mailbox", "upload_file", "get_report", "send_task_reply", "generate_campaign_brief"].every((n) => tools.some((t) => t.name === n)), String(tools.length))
     const called: any = await client.callTool({ name: "list_campaigns", arguments: {} })
     check("MCP tool call works", !called.isError && called.content[0].text.includes("Clinics"))
     const bad: any = await client.callTool({ name: "create_campaign", arguments: {} })

@@ -1,19 +1,13 @@
 "use client"
 import { BookOpen, RefreshCw, Trash2, Upload } from "lucide-react"
 import { useState } from "react"
+import { NewCampaign } from "./new-campaign"
 import { Badge, Btn, Empty, FileButton, Form, Modal, PageHead, Panel, Tabs, call, confirmAction, control, cx, readFile, useAction, useTool } from "./kit"
 
 export function Research({ go }: { go: (path: string) => void }) {
   const { data: c } = useTool("get_company")
-  const { act } = useAction()
+  const [audience, setAudience] = useState("")
   const r = c?.research
-  const start = (i: any) => act(async () => {
-    const made = await call("create_campaign", {
-      name: i.name, targetRole: i.targetRole || "Owner", offer: r.company.offer, customerProblem: i.problem || r.company.summary,
-      targetGeography: i.geography ?? "", targetCompanySize: i.companySize ?? "", keywords: i.keywords ?? "", positiveCriteria: i.signals ?? "",
-    })
-    go(`campaigns/${made.campaignId}`)
-  }, "Campaign created")
   return (
     <div className="space-y-5">
       <PageHead title="Research" sub="Start from your own website" />
@@ -30,7 +24,7 @@ export function Research({ go }: { go: (path: string) => void }) {
             {r.icps.map((i: any) => (
               <li key={i.name} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm first:pt-0">
                 <div className="max-w-prose"><b>{i.name}</b><p>{[i.targetRole, i.geography, i.companySize].filter(Boolean).join(", ")}</p><p className="text-muted-foreground">{i.problem}</p></div>
-                <Btn small kind="plain" onClick={() => start(i)}>Start a campaign</Btn>
+                <Btn small kind="plain" onClick={() => setAudience(i.name)}>Start a campaign</Btn>
               </li>
             ))}
           </ul>
@@ -39,6 +33,7 @@ export function Research({ go }: { go: (path: string) => void }) {
           <ul className="space-y-2 text-sm">{r.competitors.map((x: any) => <li key={x.url}><a className="font-semibold text-primary underline" href={x.url} target="_blank" rel="noreferrer noopener">{x.name}</a> {x.positioning}</li>)}</ul>
         </Panel>
       </>}
+      <NewCampaign open={Boolean(audience)} audience={audience} onClose={() => setAudience("")} go={go} />
     </div>
   )
 }
@@ -132,6 +127,12 @@ function Sources({ sources }: { sources?: any[] }) {
               <p><b>{s.title}</b> <Badge tone={s.status === "ready" ? "green" : s.status === "failed" ? "red" : "blue"}>{s.status === "ready" ? "Learned" : s.status === "failed" ? "Failed" : "Reading…"}</Badge></p>
               <p className={s.status === "failed" ? "text-danger" : "text-muted-foreground"}>{s.note}</p>
             </div>
+            {s.kind === "website" && (
+              <select aria-label={`How often to re-read ${s.title}`} className={cx(control, "!w-auto")} value={s.refreshDays} onChange={(e) => act(() => call("set_knowledge_refresh", { sourceId: s.id, everyDays: Number(e.target.value) }), "Saved")}>
+                <option value={0}>Never re-read</option><option value={1}>Re-read daily</option><option value={7}>Re-read weekly</option><option value={30}>Re-read monthly</option>
+                {![0, 1, 7, 30].includes(s.refreshDays) && <option value={s.refreshDays}>Every {s.refreshDays} days</option>}
+              </select>
+            )}
             <UseFor label={`Who uses ${s.title}`} value={s.campaignId ?? ""} onChange={(v) => act(() => call("assign_knowledge", { sourceId: s.id, campaignId: v || null }), "Saved")} />
             <div className="flex gap-1">
               <Btn small kind="plain" icon={<BookOpen />} disabled={s.status === "learning"} onClick={() => setOpen(s.id)}>What it learned</Btn>

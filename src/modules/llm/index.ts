@@ -2,6 +2,7 @@
 // No canned fallbacks: if the model is unavailable the caller gets an error.
 import { config } from "@/platform/config"
 import { AppError } from "@/platform/errors"
+import * as problems from "@/platform/problems"
 import * as billing from "@/modules/billing"
 
 export interface ToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
@@ -49,13 +50,18 @@ export async function complete(
       const data = await res.json()
       await billing.record(workspaceId, "llm_tokens", data.usage?.total_tokens ?? 0)
       const message = data.choices?.[0]?.message as ChatMessage | undefined
-      if (message && (message.content || message.tool_calls?.length)) return message
+      if (message && (message.content || message.tool_calls?.length)) {
+        await problems.clear(workspaceId, "ai")
+        return message
+      }
       last = "empty answer"
       continue
     }
     last = `${res.status} ${(await res.text()).slice(0, 200)}`
     if (res.status !== 429 && res.status < 500) break
   }
+  const why = last.startsWith("402") ? "the DeepSeek account is out of credit" : last.startsWith("401") ? "the DeepSeek key was rejected" : last
+  await problems.report(workspaceId, "ai", `AI is not working: ${why}`)
   throw new AppError(`AI request failed: ${last}`, 502)
 }
 

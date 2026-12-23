@@ -28,6 +28,7 @@ function Lead({ leadId, onClose }: { leadId: string; onClose: () => void }) {
   const [editing, setEditing] = useState(false)
   const [reply, setReply] = useState("")
   const [time, setTime] = useState("")
+  const [place, setPlace] = useState("")
   const { busy, act } = useAction()
   if (error) return <p className="p-5 text-sm text-danger">{error}</p>
   if (!l) return <Loading />
@@ -109,10 +110,21 @@ function Lead({ leadId, onClose }: { leadId: string; onClose: () => void }) {
         </section>
       )}
 
-      <section className="flex flex-wrap items-center gap-2 border-t pt-4">
-        <label className="text-sm text-muted-foreground" htmlFor="meet">Meeting agreed?</label>
-        <input id="meet" type="datetime-local" className={cx(control, "!w-auto")} value={time} onChange={(e) => setTime(e.target.value)} />
-        <Btn small kind="plain" disabled={busy || !time} onClick={() => act(() => call("record_meeting", { leadId, startsAt: new Date(time).toISOString() }), "Meeting recorded")}>Record meeting</Btn>
+      <section className="space-y-2 border-t pt-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm text-muted-foreground" htmlFor="meet">Meeting agreed?</label>
+          <input id="meet" type="datetime-local" className={cx(control, "!w-auto")} value={time} onChange={(e) => setTime(e.target.value)} />
+          <Btn small kind="plain" disabled={busy || !time} onClick={() => act(() => call("record_meeting", { leadId, startsAt: new Date(time).toISOString() }), "Meeting recorded")}>Just record it</Btn>
+        </div>
+        {l.messages.length > 0 && l.status !== "suppressed" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <input aria-label="Meeting link or place" className={cx(control, "!w-auto min-w-48 flex-1")} value={place} onChange={(e) => setPlace(e.target.value)} placeholder="Video link or place (optional)" />
+            <Btn small disabled={busy || !time} onClick={async () => {
+              if (await confirmAction({ title: "Email a calendar invitation?", body: `${l.email} will receive a 30 minute invitation.`, yes: "Send invitation" }))
+                await act(() => call("send_meeting_invite", { leadId, startsAt: new Date(time).toISOString(), ...(place.trim() ? { location: place } : {}) }), "Invitation sent")
+            }}>Send invitation</Btn>
+          </div>
+        )}
       </section>
     </div>
   )

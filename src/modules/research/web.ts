@@ -1,6 +1,8 @@
 // Real web search and page reading.
 import { config } from "@/platform/config"
 import { AppError } from "@/platform/errors"
+import * as problems from "@/platform/problems"
+import { render } from "./render"
 import { safeFetch } from "@/platform/safe-fetch"
 import * as billing from "@/modules/billing"
 
@@ -10,6 +12,17 @@ export const searchProvider = () =>
   config.search.serperKey ? "serper" : config.search.braveKey ? "brave" : config.search.searxngUrl ? "searxng" : null
 
 export async function search(workspaceId: string, query: string, page = 1): Promise<SearchHit[]> {
+  try {
+    const hits = await ask(workspaceId, query, page)
+    await problems.clear(workspaceId, "search")
+    return hits
+  } catch (e) {
+    await problems.report(workspaceId, "search", `Web search is not working: ${e instanceof Error ? e.message : "error"}`)
+    throw e
+  }
+}
+
+async function ask(workspaceId: string, query: string, page: number): Promise<SearchHit[]> {
   const provider = searchProvider()
   if (!provider) throw new AppError("Set SEARXNG_URL, SERPER_API_KEY or BRAVE_API_KEY to search the web", 503)
   await billing.record(workspaceId, "search")
@@ -86,8 +99,12 @@ export async function readPage(workspaceId: string, url: string): Promise<Page |
 
 /** Home page plus the pages most likely to say who works there and how to reach them. */
 export async function readSite(workspaceId: string, url: string, max = 6) {
-  const start = await readPage(workspaceId, /^https?:/.test(url) ? url : `https://${url}`)
+  let start = await readPage(workspaceId, /^https?:/.test(url) ? url : `https://${url}`)
   if (!start) return null
+  if (start.text.length < 250) {
+    const html = await render(start.url)
+    if (html) start = extract(html, start.url)
+  }
   const host = new URL(start.url).host
   const interesting = start.links
     .filter((l) => { try { const u = new URL(l); return u.host === host && /contact|about|team|people|leadership|company|who-we-are|get-in-touch|reach|impressum|staff/i.test(u.pathname) } catch { return false } })
